@@ -2,14 +2,15 @@
 package service;
 
 import dao.StudentDAO;
+import exception.DataAccessException;
 import model.Librarian;
 import model.Student;
 import model.User;
 
 public class AuthenticationService {
 
-    private StudentDAO studentDAO;
-    private Librarian librarian;
+    private final StudentDAO studentDAO;
+    private final Librarian librarian;
 
     // Constructor
     public AuthenticationService(StudentDAO studentDAO,
@@ -21,7 +22,7 @@ public class AuthenticationService {
     }
 
     // Authenticate student or librarian
-    public User login(String email, String password) {
+    public User login(String email, String password) throws DataAccessException {
 
         if (email == null || password == null) {
             return null;
@@ -32,7 +33,7 @@ public class AuthenticationService {
 
         if (student != null) {
 
-            if (student.getPassword().equals(password)) {
+            if (password.equals(student.getPassword())) {
 
                 return student;
 
@@ -43,8 +44,9 @@ public class AuthenticationService {
         // If not a student, check librarian
         if (librarian != null) {
 
-            if (librarian.getEmail().equalsIgnoreCase(email) &&
-                librarian.getPassword().equals(password)) {
+            if (librarian.getEmail() != null
+                    && librarian.getEmail().equalsIgnoreCase(email)
+                    && password.equals(librarian.getPassword())) {
 
                 return librarian;
 

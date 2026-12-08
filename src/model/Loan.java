@@ -114,7 +114,8 @@ public class Loan implements Serializable {
 
     // Check whether this loan is currently active (not yet returned)
     public boolean isActive() {
-        return ACTIVE.equalsIgnoreCase(status);
+        return ACTIVE.equalsIgnoreCase(status)
+                || OVERDUE.equalsIgnoreCase(status);
     }
 
     // Check whether the loan is overdue (past due date and not returned)

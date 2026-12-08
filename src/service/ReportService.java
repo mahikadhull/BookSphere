@@ -69,7 +69,7 @@ public class ReportService {
                 + "\nOverdue loans: " + overdue;
     }
 
-    public String generateStudentReport() {
+    public String generateStudentReport() throws DataAccessException {
         List<Student> students = studentDAO.getAllStudents();
         int borrowers = 0;
         for (Student student : students)

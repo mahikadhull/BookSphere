@@ -55,6 +55,19 @@ public class AcquisitionDAO {
         return false;
     }
 
+    public boolean deleteRequest(String requestId) throws DataAccessException {
+        if (requestId == null) return false;
+        List<AcquisitionRequest> requests = getAllRequests();
+        for (int i = 0; i < requests.size(); i++) {
+            if (requests.get(i).getRequestId().equalsIgnoreCase(requestId.trim())) {
+                requests.remove(i);
+                save(requests);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void save(List<AcquisitionRequest> requests) throws DataAccessException {
         storage.saveData(FILE_NAME, new ArrayList<>(requests));
     }

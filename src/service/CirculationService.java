@@ -25,9 +25,17 @@ public class CirculationService {
 
     // Constructor
     public CirculationService() {
-        this.loanDAO    = new LoanDAO();
-        this.bookDAO    = new BookDAO();
-        this.studentDAO = new StudentDAO();
+        this(new LoanDAO(), new BookDAO(), new StudentDAO());
+    }
+
+    public CirculationService(LoanDAO loanDAO, BookDAO bookDAO,
+                              StudentDAO studentDAO) {
+        if (loanDAO == null || bookDAO == null || studentDAO == null) {
+            throw new IllegalArgumentException("DAOs cannot be null.");
+        }
+        this.loanDAO = loanDAO;
+        this.bookDAO = bookDAO;
+        this.studentDAO = studentDAO;
     }
 
     // ── Borrow a book ─────────────────────────────────────────────────────────
@@ -80,17 +88,8 @@ public class CirculationService {
                     + " (ID: " + bookId + ").");
         }
 
-        // 4. Mark copy as ISSUED
-        availableCopy.setStatus(BookCopy.ISSUED);
-        bookDAO.updateBook(book);
-
-        // 5. Update student's borrow count
-        student.borrowBook();
-        studentDAO.updateStudent(student);
-
-        // 6. Create and persist loan record
+        // 4. Create the loan before changing saved inventory or student data.
         String loanId = "LN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-
         Loan loan = new Loan(
                 loanId,
                 studentId,
@@ -99,7 +98,36 @@ public class CirculationService {
                 LocalDate.now()
         );
 
-        loanDAO.saveLoan(loan);
+        String previousCopyStatus = availableCopy.getStatus();
+        int previousBorrowedCount = student.getBorrowedBookCount();
+        boolean bookSaved = false;
+        boolean studentSaved = false;
+
+        try {
+            availableCopy.setStatus(BookCopy.ISSUED);
+            if (!bookDAO.updateBook(book)) {
+                throw new DataAccessException("Could not update book inventory.");
+            }
+            bookSaved = true;
+
+            student.borrowBook();
+            if (!studentDAO.updateStudent(student)) {
+                throw new DataAccessException("Could not update the student's borrow count.");
+            }
+            studentSaved = true;
+
+            if (!loanDAO.saveLoan(loan)) {
+                throw new DataAccessException("Could not save the loan record.");
+            }
+        } catch (DataAccessException e) {
+            rollbackBorrow(book, availableCopy, previousCopyStatus, bookSaved,
+                    student, previousBorrowedCount, studentSaved, e);
+            throw e;
+        } catch (RuntimeException e) {
+            rollbackBorrow(book, availableCopy, previousCopyStatus, bookSaved,
+                    student, previousBorrowedCount, studentSaved, e);
+            throw e;
+        }
 
         return loan;
     }
@@ -113,7 +141,8 @@ public class CirculationService {
      * @return the updated Loan record
      */
     public Loan returnBook(String loanId)
-            throws BookNotFoundException, DataAccessException {
+            throws BookNotFoundException, StudentNotFoundException,
+                   DataAccessException {
 
         // 1. Find the loan
         Loan loan = loanDAO.findLoanById(loanId);
@@ -122,31 +151,134 @@ public class CirculationService {
                     "No active loan found with ID: " + loanId);
         }
 
-        // 2. Mark loan as returned
-        loan.setReturnDate(LocalDate.now());
-        loan.setStatus(Loan.RETURNED);
-        loanDAO.updateLoan(loan);
-
-        // 3. Mark copy as AVAILABLE again
+        // Validate every related record before changing persisted data.
         Book book = bookDAO.findBookById(loan.getBookId());
-        if (book != null) {
-            for (BookCopy copy : book.getCopies()) {
-                if (copy.getCopyId().equalsIgnoreCase(loan.getCopyId())) {
-                    copy.setStatus(BookCopy.AVAILABLE);
-                    break;
-                }
+        if (book == null) {
+            throw new BookNotFoundException(
+                    "Book not found with ID: " + loan.getBookId());
+        }
+        BookCopy returnedCopy = null;
+        for (BookCopy copy : book.getCopies()) {
+            if (copy.getCopyId().equalsIgnoreCase(loan.getCopyId())) {
+                returnedCopy = copy;
+                break;
             }
-            bookDAO.updateBook(book);
+        }
+        Student student = studentDAO.findStudentById(loan.getStudentId());
+        if (returnedCopy == null) {
+            throw new DataAccessException(
+                    "Copy not found for loan: " + loan.getLoanId());
+        }
+        if (student == null) {
+            throw new StudentNotFoundException(
+                    "No student found with ID: " + loan.getStudentId());
         }
 
-        // 4. Update student's borrow count
-        Student student = studentDAO.findStudentById(loan.getStudentId());
-        if (student != null) {
+        String previousCopyStatus = returnedCopy.getStatus();
+        int previousBorrowedCount = student.getBorrowedBookCount();
+        String previousLoanStatus = loan.getStatus();
+        LocalDate previousReturnDate = loan.getReturnDate();
+        boolean bookSaved = false;
+        boolean studentSaved = false;
+        boolean loanSaved = false;
+
+        try {
+            returnedCopy.setStatus(BookCopy.AVAILABLE);
+            if (!bookDAO.updateBook(book)) {
+                throw new DataAccessException("Could not update book inventory.");
+            }
+            bookSaved = true;
+
             student.returnBook();
-            studentDAO.updateStudent(student);
+            if (!studentDAO.updateStudent(student)) {
+                throw new DataAccessException("Could not update the student's borrow count.");
+            }
+            studentSaved = true;
+
+            loan.setReturnDate(LocalDate.now());
+            loan.setStatus(Loan.RETURNED);
+            if (!loanDAO.updateLoan(loan)) {
+                throw new DataAccessException("Could not update the loan record.");
+            }
+            loanSaved = true;
+        } catch (DataAccessException e) {
+            rollbackReturn(loan, previousLoanStatus, previousReturnDate, loanSaved,
+                    student, previousBorrowedCount, studentSaved,
+                    book, returnedCopy, previousCopyStatus, bookSaved, e);
+            throw e;
+        } catch (RuntimeException e) {
+            rollbackReturn(loan, previousLoanStatus, previousReturnDate, loanSaved,
+                    student, previousBorrowedCount, studentSaved,
+                    book, returnedCopy, previousCopyStatus, bookSaved, e);
+            throw e;
         }
 
         return loan;
+    }
+
+    private void rollbackBorrow(Book book, BookCopy copy, String oldCopyStatus,
+                                boolean bookSaved, Student student,
+                                int oldBorrowedCount, boolean studentSaved,
+                                Throwable originalFailure) {
+        if (studentSaved) {
+            try {
+                student.setBorrowedBookCount(oldBorrowedCount);
+                if (!studentDAO.updateStudent(student)) {
+                    throw new DataAccessException("Could not restore student data.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
+        if (bookSaved) {
+            try {
+                copy.setStatus(oldCopyStatus);
+                if (!bookDAO.updateBook(book)) {
+                    throw new DataAccessException("Could not restore book inventory.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
+    }
+
+    private void rollbackReturn(Loan loan, String oldLoanStatus,
+                                LocalDate oldReturnDate, boolean loanSaved,
+                                Student student, int oldBorrowedCount,
+                                boolean studentSaved, Book book, BookCopy copy,
+                                String oldCopyStatus, boolean bookSaved,
+                                Throwable originalFailure) {
+        if (loanSaved) {
+            try {
+                loan.setStatus(oldLoanStatus);
+                loan.setReturnDate(oldReturnDate);
+                if (!loanDAO.updateLoan(loan)) {
+                    throw new DataAccessException("Could not restore loan data.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
+        if (studentSaved) {
+            try {
+                student.setBorrowedBookCount(oldBorrowedCount);
+                if (!studentDAO.updateStudent(student)) {
+                    throw new DataAccessException("Could not restore student data.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
+        if (bookSaved) {
+            try {
+                copy.setStatus(oldCopyStatus);
+                if (!bookDAO.updateBook(book)) {
+                    throw new DataAccessException("Could not restore book inventory.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
     }
 
     // ── Loan queries ──────────────────────────────────────────────────────────
@@ -173,7 +305,10 @@ public class CirculationService {
         for (Loan loan : all) {
             if (loan.isOverdue() && Loan.ACTIVE.equalsIgnoreCase(loan.getStatus())) {
                 loan.setStatus(Loan.OVERDUE);
-                loanDAO.updateLoan(loan);
+                if (!loanDAO.updateLoan(loan)) {
+                    throw new DataAccessException(
+                            "Could not update overdue loan: " + loan.getLoanId());
+                }
             }
         }
 

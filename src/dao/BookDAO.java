@@ -18,7 +18,6 @@ public class BookDAO {
     }
 
     // Retrieve all books from file
-    @SuppressWarnings("unchecked")
     public List<Book> getAllBooks()
             throws DataAccessException {
 
@@ -30,7 +29,15 @@ public class BookDAO {
         List<?> savedBooks =
                 fileStorageDAO.loadData(FILE_NAME, List.class);
 
-        return new ArrayList<>((List<Book>) savedBooks);
+        List<Book> books = new ArrayList<>();
+        for (Object item : savedBooks) {
+            if (!(item instanceof Book)) {
+                throw new DataAccessException(
+                        "Book data file contains an invalid record.");
+            }
+            books.add((Book) item);
+        }
+        return books;
     }
 
     // Add a new book

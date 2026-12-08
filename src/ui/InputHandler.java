@@ -5,10 +5,13 @@ import java.util.Scanner;
 
 public class InputHandler {
 
-    private Scanner scanner;
+    private final Scanner scanner;
 
-    public InputHandler() {
-        scanner = new Scanner(System.in);
+    public InputHandler(Scanner scanner) {
+        if (scanner == null) {
+            throw new IllegalArgumentException("Scanner cannot be null.");
+        }
+        this.scanner = scanner;
     }
 
     // Read integer input

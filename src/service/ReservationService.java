@@ -22,9 +22,17 @@ public class ReservationService {
 
     // Constructor
     public ReservationService() {
-        this.reservationDAO = new ReservationDAO();
-        this.bookDAO        = new BookDAO();
-        this.studentDAO     = new StudentDAO();
+        this(new ReservationDAO(), new BookDAO(), new StudentDAO());
+    }
+
+    public ReservationService(ReservationDAO reservationDAO, BookDAO bookDAO,
+                              StudentDAO studentDAO) {
+        if (reservationDAO == null || bookDAO == null || studentDAO == null) {
+            throw new IllegalArgumentException("DAOs cannot be null.");
+        }
+        this.reservationDAO = reservationDAO;
+        this.bookDAO = bookDAO;
+        this.studentDAO = studentDAO;
     }
 
     // ── Place a reservation ───────────────────────────────────────────────────
@@ -82,7 +90,9 @@ public class ReservationService {
                 LocalDate.now()
         );
 
-        reservationDAO.saveReservation(reservation);
+        if (!reservationDAO.saveReservation(reservation)) {
+            throw new DataAccessException("Could not save the reservation.");
+        }
 
         return reservation;
     }
@@ -154,7 +164,11 @@ public class ReservationService {
         for (Reservation reservation : reservationDAO.getAllReservations()) {
             if (reservation.isExpired()) {
                 reservation.setStatus(Reservation.EXPIRED);
-                reservationDAO.updateReservation(reservation);
+                if (!reservationDAO.updateReservation(reservation)) {
+                    throw new DataAccessException(
+                            "Could not update reservation: "
+                            + reservation.getReservationId());
+                }
                 count++;
             }
         }

@@ -15,8 +15,11 @@ public class AdminMenu {
         System.out.println("2. Manage Students");
         System.out.println("3. View All Books");
         System.out.println("4. View All Students");
-        System.out.println("5. View Reports");
-        System.out.println("6. Logout");
+        System.out.println("5. View Basic Reports");
+        System.out.println("6. Manage Acquisition Requests");
+        System.out.println("7. View Audit Logs");
+        System.out.println("8. View All Reports");
+        System.out.println("9. Logout");
 
         System.out.println("================================");
         System.out.print("Enter your choice: ");
@@ -30,6 +33,8 @@ public class AdminMenu {
             System.out.print("Enter your choice: ");
         }
 
-        return scanner.nextInt();
+        int choice = scanner.nextInt();
+        scanner.nextLine();
+        return choice;
     }
 }

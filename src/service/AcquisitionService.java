@@ -8,6 +8,7 @@ import model.Book;
 import model.BookCopy;
 import model.Category;
 import model.ShelfLocation;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,8 +33,19 @@ public class AcquisitionService {
         if (request == null) throw new IllegalArgumentException("Request cannot be null.");
         if (!acquisitionDAO.saveRequest(request))
             throw new IllegalArgumentException("Request already exists.");
-        auditService.log(request.getRequestedBy(), "SUBMIT", "ACQUISITION",
-                request.getRequestId(), "Submitted acquisition request for " + request.getTitle());
+        try {
+            auditService.log(request.getRequestedBy(), "SUBMIT", "ACQUISITION",
+                    request.getRequestId(), "Submitted acquisition request for " + request.getTitle());
+        } catch (DataAccessException e) {
+            try {
+                if (!acquisitionDAO.deleteRequest(request.getRequestId())) {
+                    throw new DataAccessException("Could not remove the unsaved request.");
+                }
+            } catch (DataAccessException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
         return request;
     }
 
@@ -53,7 +65,11 @@ public class AcquisitionService {
     public boolean approveRequest(String requestId, String librarianId)
             throws DataAccessException {
         AcquisitionRequest request = requirePending(requestId);
+        String previousRemarks = request.getRemarks();
         Book book = findMatchingBook(request);
+        boolean newBook = book == null;
+        List<BookCopy> previousCopies = newBook
+                ? null : new ArrayList<>(book.getCopies());
         if (book == null) {
             String bookId = "BK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
             Category category = new Category("CAT-" + bookId,
@@ -76,20 +92,63 @@ public class AcquisitionService {
         }
         request.setStatus(AcquisitionRequest.APPROVED);
         request.setRemarks("Approved by " + librarianId + "; book ID: " + book.getBookId());
-        acquisitionDAO.updateRequest(request);
-        auditService.log(librarianId, "APPROVE", "ACQUISITION", requestId,
-                "Approved; added " + request.getQuantity() + " copies of " + book.getTitle());
+        if (!acquisitionDAO.updateRequest(request)) {
+            DataAccessException failure = new DataAccessException(
+                    "Could not update acquisition request.");
+            try {
+                restoreInventory(book, newBook, previousCopies);
+            } catch (DataAccessException rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            throw failure;
+        }
+        try {
+            auditService.log(librarianId, "APPROVE", "ACQUISITION", requestId,
+                    "Approved; added " + request.getQuantity() + " copies of " + book.getTitle());
+        } catch (DataAccessException e) {
+            request.setStatus(AcquisitionRequest.PENDING);
+            request.setRemarks(previousRemarks);
+            try {
+                if (!acquisitionDAO.updateRequest(request)) {
+                    throw new DataAccessException("Could not restore acquisition request.");
+                }
+            } catch (DataAccessException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            try {
+                restoreInventory(book, newBook, previousCopies);
+            } catch (DataAccessException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
         return true;
     }
 
     public boolean rejectRequest(String requestId, String librarianId, String reason)
             throws DataAccessException {
         AcquisitionRequest request = requirePending(requestId);
+        String previousRemarks = request.getRemarks();
         request.setStatus(AcquisitionRequest.REJECTED);
         request.setRemarks(reason);
-        acquisitionDAO.updateRequest(request);
-        auditService.log(librarianId, "REJECT", "ACQUISITION", requestId,
-                "Rejected: " + safe(reason, "No reason provided"));
+        if (!acquisitionDAO.updateRequest(request)) {
+            throw new DataAccessException("Could not update acquisition request.");
+        }
+        try {
+            auditService.log(librarianId, "REJECT", "ACQUISITION", requestId,
+                    "Rejected: " + safe(reason, "No reason provided"));
+        } catch (DataAccessException e) {
+            request.setStatus(AcquisitionRequest.PENDING);
+            request.setRemarks(previousRemarks);
+            try {
+                if (!acquisitionDAO.updateRequest(request)) {
+                    throw new DataAccessException("Could not restore acquisition request.");
+                }
+            } catch (DataAccessException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
         return true;
     }
 
@@ -107,6 +166,21 @@ public class AcquisitionService {
                 if (request.getIsbn().equalsIgnoreCase(book.getIsbn())) return book;
         }
         return null;
+    }
+
+    private void restoreInventory(Book book, boolean newBook,
+                                  List<BookCopy> previousCopies)
+            throws DataAccessException {
+        if (newBook) {
+            if (!bookDAO.deleteBook(book.getBookId())) {
+                throw new DataAccessException("Could not remove the unapproved book.");
+            }
+        } else {
+            book.setCopies(previousCopies);
+            if (!bookDAO.updateBook(book)) {
+                throw new DataAccessException("Could not restore book inventory.");
+            }
+        }
     }
 
     private String safe(String value, String fallback) {

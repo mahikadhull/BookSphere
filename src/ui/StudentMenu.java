@@ -2,13 +2,14 @@
 package ui;
 
 import model.Student;
+import java.util.Scanner;
 
 public class StudentMenu {
 
     private InputHandler inputHandler;
 
-    public StudentMenu() {
-        inputHandler = new InputHandler();
+    public StudentMenu(Scanner scanner) {
+        inputHandler = new InputHandler(scanner);
     }
 
     public void displayMenu(Student student) {
