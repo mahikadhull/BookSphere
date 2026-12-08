@@ -2,10 +2,14 @@ package main;
 
 import dao.BookDAO;
 import dao.StudentDAO;
+import dao.AcquisitionDAO;
+import dao.LoanDAO;
 import exception.DataAccessException;
 import java.util.List;
 import java.util.Scanner;
 import model.Book;
+import model.AcquisitionRequest;
+import model.AuditLog;
 import model.BookCopy;
 import model.Category;
 import model.Librarian;
@@ -13,6 +17,9 @@ import model.ShelfLocation;
 import model.Student;
 import model.User;
 import service.AuthenticationService;
+import service.AcquisitionService;
+import service.AuditService;
+import service.ReportService;
 import ui.AdminMenu;
 import ui.Menu;
 import ui.StudentMenu;
@@ -41,6 +48,11 @@ public class MainApplication {
         AuthenticationService authenticationService =
                 new AuthenticationService(studentDAO, librarian);
 
+        AcquisitionService acquisitionService = new AcquisitionService();
+        AuditService auditService = new AuditService();
+        ReportService reportService = new ReportService(
+                bookDAO, studentDAO, new LoanDAO(), new AcquisitionDAO(), auditService);
+
         Menu menu = new Menu();
         AdminMenu adminMenu = new AdminMenu();
        StudentMenu studentMenu = new StudentMenu();
@@ -57,11 +69,13 @@ public class MainApplication {
             switch (choice) {
                 case 1:
                     login(scanner, authenticationService, adminMenu, studentMenu,
-                            studentDAO, bookDAO, true);
+                            studentDAO, bookDAO, acquisitionService, auditService,
+                            reportService, true);
                     break;
                 case 2:
                     login(scanner, authenticationService, adminMenu, studentMenu,
-                            studentDAO, bookDAO, false);
+                            studentDAO, bookDAO, acquisitionService, auditService,
+                            reportService, false);
                     break;
                 case 3:
                     registerStudent(scanner, studentDAO);
@@ -134,6 +148,9 @@ public class MainApplication {
                               StudentMenu studentMenu,
                               StudentDAO studentDAO,
                               BookDAO bookDAO,
+                              AcquisitionService acquisitionService,
+                              AuditService auditService,
+                              ReportService reportService,
                               boolean adminLogin) {
         System.out.print("Enter email: ");
         String email = scanner.nextLine().trim();
@@ -150,7 +167,7 @@ public class MainApplication {
             System.out.println("\nWelcome, " + user.getName() + "!");
             boolean loggedIn = true;
             while (loggedIn) {
-                adminMenu.displayAdminMenu();
+                displayAdminMenu();
                 int choice = readInt(scanner);
                 try {
                     switch (choice) {
@@ -158,8 +175,11 @@ public class MainApplication {
                         case 2: manageStudents(scanner, studentDAO); break;
                         case 3: displayBooks(bookDAO); break;
                         case 4: displayStudents(studentDAO); break;
-                        case 5: displayReports(bookDAO, studentDAO); break;
-                        case 6:
+                        case 5: displayReports(reportService); break;
+                        case 6: manageAcquisitions(scanner, acquisitionService, user.getUserId()); break;
+                        case 7: displayAuditLogs(auditService); break;
+                        case 8: displayAllReports(reportService); break;
+                        case 9:
                             loggedIn = false;
                             System.out.println("Admin logged out successfully.");
                             break;
@@ -312,21 +332,114 @@ public class MainApplication {
                 + "\n----------------------------");
     }
 
-    private static void displayReports(BookDAO bookDAO, StudentDAO studentDAO)
+    private static void displayAdminMenu() {
+        System.out.println("\n================================");
+        System.out.println("          ADMIN MENU");
+        System.out.println("================================");
+        System.out.println("1. Manage Books");
+        System.out.println("2. Manage Students");
+        System.out.println("3. View All Books");
+        System.out.println("4. View All Students");
+        System.out.println("5. View Basic Reports");
+        System.out.println("6. Manage Acquisition Requests");
+        System.out.println("7. View Audit Logs");
+        System.out.println("8. View All Reports");
+        System.out.println("9. Logout");
+        System.out.println("================================");
+        System.out.print("Enter your choice: ");
+    }
+
+    private static void manageAcquisitions(Scanner scanner,
+            AcquisitionService acquisitionService, String librarianId)
             throws DataAccessException {
-        List<Book> books = bookDAO.getAllBooks();
-        List<Student> students = studentDAO.getAllStudents();
-        int copies = 0;
-        int available = 0;
-        for (Book book : books) {
-            copies += book.getTotalCopies();
-            available += book.getAvailableCopies();
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n========== ACQUISITION REQUESTS ==========");
+            System.out.println("1. View all requests\n2. View pending requests");
+            System.out.println("3. Submit a request\n4. Approve a request");
+            System.out.println("5. Reject a request\n6. Back");
+            System.out.print("Enter your choice: ");
+            int choice = readInt(scanner);
+            switch (choice) {
+                case 1:
+                    printAcquisitionRequests(acquisitionService.getAllRequests());
+                    break;
+                case 2:
+                    printAcquisitionRequests(acquisitionService.getPendingRequests());
+                    break;
+                case 3: {
+                    System.out.print("Book title: ");
+                    String title = scanner.nextLine().trim();
+                    System.out.print("Author: ");
+                    String author = scanner.nextLine().trim();
+                    System.out.print("ISBN: ");
+                    String isbn = scanner.nextLine().trim();
+                    System.out.print("Publisher: ");
+                    String publisher = scanner.nextLine().trim();
+                    System.out.print("Publication year: ");
+                    int year = readInt(scanner);
+                    System.out.print("Category: ");
+                    String category = scanner.nextLine().trim();
+                    System.out.print("Shelf location: ");
+                    String shelf = scanner.nextLine().trim();
+                    System.out.print("Quantity: ");
+                    int quantity = readInt(scanner);
+                    AcquisitionRequest request = new AcquisitionRequest(
+                            title, author, isbn, publisher, year, category,
+                            shelf, quantity, librarianId);
+                    acquisitionService.submitRequest(request);
+                    System.out.println("Request submitted. Request ID: " + request.getRequestId());
+                    break;
+                }
+                case 4:
+                    System.out.print("Enter request ID to approve: ");
+                    if (acquisitionService.approveRequest(scanner.nextLine().trim(), librarianId))
+                        System.out.println("Request approved and inventory updated.");
+                    break;
+                case 5:
+                    System.out.print("Enter request ID to reject: ");
+                    String id = scanner.nextLine().trim();
+                    System.out.print("Reason: ");
+                    String reason = scanner.nextLine().trim();
+                    if (acquisitionService.rejectRequest(id, librarianId, reason))
+                        System.out.println("Request rejected.");
+                    break;
+                case 6: back = true; break;
+                default: System.out.println("Invalid choice.");
+            }
         }
-        System.out.println("\n========== LIBRARY REPORT ==========");
-        System.out.println("Different book titles: " + books.size());
-        System.out.println("Total physical copies: " + copies);
-        System.out.println("Available copies: " + available);
-        System.out.println("Registered students: " + students.size());
-        System.out.println("====================================");
+    }
+
+    private static void printAcquisitionRequests(List<AcquisitionRequest> requests) {
+        System.out.println("\n========== ACQUISITION REQUEST LIST ==========");
+        if (requests.isEmpty()) {
+            System.out.println("No acquisition requests found.");
+            return;
+        }
+        for (AcquisitionRequest request : requests)
+            System.out.println("\n" + request + "\n----------------------------");
+    }
+
+    private static void displayAuditLogs(AuditService auditService)
+            throws DataAccessException {
+        List<AuditLog> logs = auditService.getAllLogs();
+        System.out.println("\n========== AUDIT LOGS ==========");
+        if (logs.isEmpty()) {
+            System.out.println("No audit records found.");
+            return;
+        }
+        for (AuditLog log : logs) System.out.println(log);
+    }
+
+    private static void displayReports(ReportService reportService)
+            throws DataAccessException {
+        System.out.println(reportService.generateInventoryReport());
+        System.out.println("\n" + reportService.generateStudentReport());
+    }
+
+    private static void displayAllReports(ReportService reportService)
+            throws DataAccessException {
+        System.out.println(reportService.generateFullReport());
+        System.out.println("\n" + reportService.generateAuditReport());
     }
 }
