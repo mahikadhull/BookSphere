@@ -4,21 +4,32 @@ import dao.BookDAO;
 import dao.StudentDAO;
 import dao.AcquisitionDAO;
 import dao.LoanDAO;
+import dao.ReservationDAO;
+import exception.BookNotFoundException;
+import exception.BookUnavailableException;
+import exception.BorrowLimitExceededException;
 import exception.DataAccessException;
 import exception.StudentNotFoundException;
 import java.util.List;
+import java.util.Map;
 import java.util.Scanner;
 import model.Book;
 import model.AcquisitionRequest;
 import model.AuditLog;
+import model.Fine;
 import model.Librarian;
+import model.Loan;
+import model.Reservation;
 import model.Student;
 import model.User;
 import service.AuthenticationService;
 import service.AcquisitionService;
 import service.AuditService;
 import service.BookService;
+import service.CirculationService;
+import service.FineService;
 import service.ReportService;
+import service.ReservationService;
 import service.StudentService;
 import ui.AdminMenu;
 import ui.Menu;
@@ -42,8 +53,16 @@ public class MainApplication {
 
         StudentDAO studentDAO = new StudentDAO();
         BookDAO bookDAO = new BookDAO();
+        LoanDAO loanDAO = new LoanDAO();
+        ReservationDAO reservationDAO = new ReservationDAO();
+
         StudentService studentService = new StudentService(studentDAO);
         BookService bookService = new BookService(bookDAO);
+        CirculationService circulationService =
+                new CirculationService(loanDAO, bookDAO, studentDAO);
+        ReservationService reservationService =
+                new ReservationService(reservationDAO, bookDAO, studentDAO);
+        FineService fineService = new FineService();
 
         Librarian librarian = new Librarian(
                 "A001", "Library Admin", "admin@booksphere.com",
@@ -62,11 +81,12 @@ public class MainApplication {
         AcquisitionService acquisitionService = new AcquisitionService();
         AuditService auditService = new AuditService();
         ReportService reportService = new ReportService(
-                bookDAO, studentDAO, new LoanDAO(), new AcquisitionDAO(), auditService);
+                bookDAO, studentDAO, loanDAO, new AcquisitionDAO(), auditService);
 
         Menu menu = new Menu();
         AdminMenu adminMenu = new AdminMenu();
-        StudentMenu studentMenu = new StudentMenu(scanner);
+        StudentMenu studentMenu = new StudentMenu(
+                scanner, bookService, circulationService, reservationService, fineService);
 
         System.out.println("================================");
         System.out.println("       WELCOME TO BOOKSPHERE");
@@ -81,12 +101,14 @@ public class MainApplication {
                 case 1:
                     login(scanner, authenticationService, adminMenu, studentMenu,
                             studentService, bookService, acquisitionService, auditService,
-                            reportService, true);
+                            reportService, circulationService, reservationService,
+                            fineService, true);
                     break;
                 case 2:
                     login(scanner, authenticationService, adminMenu, studentMenu,
                             studentService, bookService, acquisitionService, auditService,
-                            reportService, false);
+                            reportService, circulationService, reservationService,
+                            fineService, false);
                     break;
                 case 3:
                     registerStudent(scanner, studentService);
@@ -152,6 +174,9 @@ public class MainApplication {
                               AcquisitionService acquisitionService,
                               AuditService auditService,
                               ReportService reportService,
+                              CirculationService circulationService,
+                              ReservationService reservationService,
+                              FineService fineService,
                               boolean adminLogin) {
         System.out.print("Enter email: ");
         String email = scanner.nextLine().trim();
@@ -186,7 +211,10 @@ public class MainApplication {
                         case 6: manageAcquisitions(scanner, acquisitionService, user.getUserId()); break;
                         case 7: displayAuditLogs(auditService); break;
                         case 8: displayAllReports(reportService); break;
-                        case 9:
+                        case 9: manageCirculation(scanner, circulationService, fineService, auditService, user.getUserId()); break;
+                        case 10: manageReservations(scanner, reservationService, auditService, user.getUserId()); break;
+                        case 11: manageFines(scanner, fineService, auditService, user.getUserId()); break;
+                        case 12:
                             loggedIn = false;
                             System.out.println("Admin logged out successfully.");
                             break;
@@ -452,5 +480,261 @@ public class MainApplication {
             throws DataAccessException {
         System.out.println(reportService.generateFullReport());
         System.out.println("\n" + reportService.generateAuditReport());
+    }
+
+    private static void manageCirculation(Scanner scanner,
+                                          CirculationService circulationService,
+                                          FineService fineService,
+                                          AuditService auditService,
+                                          String librarianId)
+            throws DataAccessException {
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n========== CIRCULATION & LOANS ==========");
+            System.out.println("1. Issue Book to Student\n2. Return Book");
+            System.out.println("3. View All Loans\n4. View Overdue Loans");
+            System.out.println("5. View Loans by Student\n6. Back");
+            System.out.print("Enter your choice: ");
+            int choice = readInt(scanner);
+            switch (choice) {
+                case 1: {
+                    System.out.print("Student ID: ");
+                    String studentId = scanner.nextLine().trim();
+                    System.out.print("Book ID: ");
+                    String bookId = scanner.nextLine().trim();
+                    try {
+                        Loan loan = circulationService.borrowBook(studentId, bookId);
+                        auditService.log(librarianId, "BORROW_BOOK", "LOAN",
+                                loan.getLoanId(), "Issued book " + bookId + " to " + studentId);
+                        System.out.println("\nBook issued successfully:\n" + loan);
+                    } catch (StudentNotFoundException | BookNotFoundException
+                            | BookUnavailableException | BorrowLimitExceededException e) {
+                        System.out.println("Issue failed: " + e.getMessage());
+                    }
+                    break;
+                }
+                case 2: {
+                    System.out.print("Loan ID: ");
+                    String loanId = scanner.nextLine().trim();
+                    try {
+                        Loan returned = circulationService.returnBook(loanId);
+                        auditService.log(librarianId, "RETURN_BOOK", "LOAN",
+                                returned.getLoanId(), "Returned copy " + returned.getCopyId());
+                        System.out.println("\nBook returned successfully:\n" + returned);
+                        Fine fine = fineService.assessFineForLoan(returned);
+                        if (fine != null) {
+                            auditService.log(librarianId, "ASSESS_FINE", "FINE",
+                                    fine.getFineId(), "Overdue fine Rs. " + fine.getAmount());
+                            System.out.println("\nOverdue fine assessed:\n" + fine);
+                        }
+                    } catch (BookNotFoundException | StudentNotFoundException
+                            | IllegalArgumentException e) {
+                        System.out.println("Return failed: " + e.getMessage());
+                    }
+                    break;
+                }
+                case 3:
+                    printLoans("ALL LOANS", circulationService.getAllLoans());
+                    break;
+                case 4:
+                    printLoans("OVERDUE LOANS", circulationService.getOverdueLoans());
+                    break;
+                case 5: {
+                    System.out.print("Student ID: ");
+                    String studentId = scanner.nextLine().trim();
+                    printLoans("STUDENT LOANS", circulationService.getLoansByStudent(studentId));
+                    break;
+                }
+                case 6:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("Invalid choice.");
+            }
+        }
+    }
+
+    private static void printLoans(String heading, List<Loan> loans) {
+        System.out.println("\n========== " + heading + " ==========");
+        if (loans.isEmpty()) {
+            System.out.println("No loans found.");
+            return;
+        }
+        for (Loan loan : loans) {
+            System.out.println("\n" + loan + "\n----------------------------");
+        }
+    }
+
+    private static void manageReservations(Scanner scanner,
+                                           ReservationService reservationService,
+                                           AuditService auditService,
+                                           String librarianId)
+            throws DataAccessException {
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n========== RESERVATIONS ==========");
+            System.out.println("1. Place Reservation\n2. Cancel Reservation");
+            System.out.println("3. Fulfill Reservation\n4. Expire Stale Reservations");
+            System.out.println("5. View All Reservations\n6. View Pending by Book\n7. Back");
+            System.out.print("Enter your choice: ");
+            int choice = readInt(scanner);
+            switch (choice) {
+                case 1: {
+                    System.out.print("Student ID: ");
+                    String studentId = scanner.nextLine().trim();
+                    System.out.print("Book ID: ");
+                    String bookId = scanner.nextLine().trim();
+                    try {
+                        Reservation reservation =
+                                reservationService.placeReservation(studentId, bookId);
+                        auditService.log(librarianId, "PLACE_RESERVATION", "RESERVATION",
+                                reservation.getReservationId(),
+                                "Reserved book " + bookId + " for " + studentId);
+                        System.out.println("\nReservation placed:\n" + reservation);
+                    } catch (StudentNotFoundException | BookNotFoundException
+                            | BookUnavailableException | IllegalStateException e) {
+                        System.out.println("Reservation failed: " + e.getMessage());
+                    }
+                    break;
+                }
+                case 2: {
+                    System.out.print("Reservation ID to cancel: ");
+                    String id = scanner.nextLine().trim();
+                    try {
+                        if (reservationService.cancelReservation(id)) {
+                            auditService.log(librarianId, "CANCEL_RESERVATION",
+                                    "RESERVATION", id, "Cancelled");
+                            System.out.println("Reservation cancelled.");
+                        }
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        System.out.println("Cancel failed: " + e.getMessage());
+                    }
+                    break;
+                }
+                case 3: {
+                    System.out.print("Reservation ID to fulfill: ");
+                    String id = scanner.nextLine().trim();
+                    if (reservationService.fulfillReservation(id)) {
+                        auditService.log(librarianId, "FULFILL_RESERVATION",
+                                "RESERVATION", id, "Fulfilled");
+                        System.out.println("Reservation fulfilled.");
+                    } else {
+                        System.out.println("Reservation not found or not pending.");
+                    }
+                    break;
+                }
+                case 4: {
+                    int expired = reservationService.expireOldReservations();
+                    System.out.println("Expired " + expired + " stale reservation(s).");
+                    break;
+                }
+                case 5:
+                    printReservations("ALL RESERVATIONS", reservationService.getAllReservations());
+                    break;
+                case 6: {
+                    System.out.print("Book ID: ");
+                    printReservations("PENDING RESERVATIONS",
+                            reservationService.getPendingReservationsByBook(
+                                    scanner.nextLine().trim()));
+                    break;
+                }
+                case 7:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("Invalid choice.");
+            }
+        }
+    }
+
+    private static void printReservations(String heading, List<Reservation> reservations) {
+        System.out.println("\n========== " + heading + " ==========");
+        if (reservations.isEmpty()) {
+            System.out.println("No reservations found.");
+            return;
+        }
+        for (Reservation reservation : reservations) {
+            System.out.println("\n" + reservation + "\n----------------------------");
+        }
+    }
+
+    private static void manageFines(Scanner scanner,
+                                    FineService fineService,
+                                    AuditService auditService,
+                                    String librarianId)
+            throws DataAccessException {
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n========== MANAGE FINES ==========");
+            System.out.println("1. Sync Overdue Fines\n2. View All Fines");
+            System.out.println("3. View Unpaid Fines\n4. Pay Fine");
+            System.out.println("5. Waive Fine\n6. Unpaid Totals by Student\n7. Back");
+            System.out.print("Enter your choice: ");
+            int choice = readInt(scanner);
+            switch (choice) {
+                case 1: {
+                    List<Fine> synced = fineService.syncOverdueFines();
+                    System.out.println("Synced " + synced.size() + " overdue fine(s).");
+                    break;
+                }
+                case 2:
+                    printFines("ALL FINES", fineService.getAllFines());
+                    break;
+                case 3:
+                    printFines("UNPAID FINES", fineService.getUnpaidFines());
+                    break;
+                case 4: {
+                    System.out.print("Fine ID to mark paid: ");
+                    String id = scanner.nextLine().trim();
+                    if (fineService.payFine(id)) {
+                        auditService.log(librarianId, "PAY_FINE", "FINE", id, "Paid");
+                        System.out.println("Fine marked as paid.");
+                    } else {
+                        System.out.println("Fine not found or already settled.");
+                    }
+                    break;
+                }
+                case 5: {
+                    System.out.print("Fine ID to waive: ");
+                    String id = scanner.nextLine().trim();
+                    if (fineService.waiveFine(id)) {
+                        auditService.log(librarianId, "WAIVE_FINE", "FINE", id, "Waived");
+                        System.out.println("Fine waived.");
+                    } else {
+                        System.out.println("Fine not found or already settled.");
+                    }
+                    break;
+                }
+                case 6: {
+                    Map<String, Double> totals = fineService.getUnpaidTotalsByStudent();
+                    System.out.println("\n========== UNPAID FINES BY STUDENT ==========");
+                    if (totals.isEmpty()) {
+                        System.out.println("No unpaid fines.");
+                    } else {
+                        for (Map.Entry<String, Double> entry : totals.entrySet()) {
+                            System.out.printf("Student ID: %s | Total Unpaid: Rs. %.2f%n",
+                                    entry.getKey(), entry.getValue());
+                        }
+                    }
+                    break;
+                }
+                case 7:
+                    back = true;
+                    break;
+                default:
+                    System.out.println("Invalid choice.");
+            }
+        }
+    }
+
+    private static void printFines(String heading, List<Fine> fines) {
+        System.out.println("\n========== " + heading + " ==========");
+        if (fines.isEmpty()) {
+            System.out.println("No fines found.");
+            return;
+        }
+        for (Fine fine : fines) {
+            System.out.println("\n" + fine + "\n----------------------------");
+        }
     }
 }
