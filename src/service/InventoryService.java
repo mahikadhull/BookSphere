@@ -2,6 +2,8 @@
 package service;
 
 import dao.BookDAO;
+import dao.LoanDAO;
+import dao.ReservationDAO;
 import exception.BookNotFoundException;
 import exception.DataAccessException;
 import model.Book;
@@ -12,10 +14,34 @@ import java.util.List;
 
 public class InventoryService {
 
-    private BookDAO bookDAO;
+    private final BookDAO bookDAO;
+    private final LoanDAO loanDAO;
+    private final ReservationDAO reservationDAO;
+    private final NotificationService notificationService;
 
     public InventoryService() {
-        bookDAO = new BookDAO();
+        this(new BookDAO(), new LoanDAO(), new ReservationDAO(),
+                new NotificationService());
+    }
+
+    public InventoryService(BookDAO bookDAO, LoanDAO loanDAO,
+                            ReservationDAO reservationDAO) {
+        this(bookDAO, loanDAO, reservationDAO, new NotificationService());
+    }
+
+    public InventoryService(BookDAO bookDAO, LoanDAO loanDAO,
+                            ReservationDAO reservationDAO,
+                            NotificationService notificationService) {
+        if (bookDAO == null || loanDAO == null || reservationDAO == null) {
+            throw new IllegalArgumentException("Storage cannot be null.");
+        }
+        if (notificationService == null) {
+            throw new IllegalArgumentException("Notification service cannot be null.");
+        }
+        this.bookDAO = bookDAO;
+        this.loanDAO = loanDAO;
+        this.reservationDAO = reservationDAO;
+        this.notificationService = notificationService;
     }
 
     // Add physical copies of an existing book
@@ -46,7 +72,11 @@ public class InventoryService {
             copyNumber++;
         }
 
-        return bookDAO.updateBook(book);
+        boolean updated = bookDAO.updateBook(book);
+        if (updated) {
+            notifyReservationAvailability(bookId);
+        }
+        return updated;
     }
 
     // Get all copies of a book
@@ -87,7 +117,7 @@ public class InventoryService {
 
         for (BookCopy copy : copies) {
 
-            if (copy.getStatus().equalsIgnoreCase(BookCopy.ISSUED)) {
+            if (BookCopy.ISSUED.equalsIgnoreCase(copy.getStatus())) {
                 count++;
             }
         }
@@ -100,10 +130,15 @@ public class InventoryService {
                                     String newStatus)
             throws DataAccessException, BookNotFoundException {
 
-        if (!newStatus.equalsIgnoreCase(BookCopy.AVAILABLE)
+        if (newStatus == null
+                || !newStatus.equalsIgnoreCase(BookCopy.AVAILABLE)
                 && !newStatus.equalsIgnoreCase(BookCopy.ISSUED)
                 && !newStatus.equalsIgnoreCase(BookCopy.RESERVED)) {
 
+            return false;
+        }
+
+        if (bookId == null || copyId == null) {
             return false;
         }
 
@@ -118,12 +153,43 @@ public class InventoryService {
 
             if (copy.getCopyId().equalsIgnoreCase(copyId)) {
 
+                model.Loan activeLoan = loanDAO.findActiveLoanByCopyId(copyId);
+                boolean hasActiveLoan = activeLoan != null
+                        && activeLoan.getBookId().equalsIgnoreCase(bookId);
+                if (BookCopy.AVAILABLE.equalsIgnoreCase(newStatus)
+                        && hasActiveLoan) {
+                    return false;
+                }
+                if (BookCopy.ISSUED.equalsIgnoreCase(newStatus)
+                        && !hasActiveLoan) {
+                    return false;
+                }
+                if (BookCopy.RESERVED.equalsIgnoreCase(newStatus)
+                        && (hasActiveLoan
+                        || reservationDAO.findPendingReservationsByBook(bookId).isEmpty())) {
+                    return false;
+                }
+
                 copy.setStatus(newStatus.toUpperCase());
 
-                return bookDAO.updateBook(book);
+                boolean updated = bookDAO.updateBook(book);
+                if (updated && (BookCopy.AVAILABLE.equalsIgnoreCase(newStatus)
+                        || BookCopy.RESERVED.equalsIgnoreCase(newStatus))) {
+                    notifyReservationAvailability(bookId);
+                }
+                return updated;
             }
         }
 
         return false;
+    }
+
+    private void notifyReservationAvailability(String bookId) {
+        try {
+            notificationService.notifyReservationAvailability(
+                    bookId, bookDAO, reservationDAO);
+        } catch (DataAccessException e) {
+            System.err.println("Could not save reservation notification: " + e.getMessage());
+        }
     }
 }

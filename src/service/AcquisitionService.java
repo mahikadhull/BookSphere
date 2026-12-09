@@ -2,6 +2,7 @@ package service;
 
 import dao.AcquisitionDAO;
 import dao.BookDAO;
+import dao.ReservationDAO;
 import exception.DataAccessException;
 import model.AcquisitionRequest;
 import model.Book;
@@ -16,16 +17,33 @@ public class AcquisitionService {
     private final AcquisitionDAO acquisitionDAO;
     private final BookDAO bookDAO;
     private final AuditService auditService;
+    private final ReservationDAO reservationDAO;
+    private final NotificationService notificationService;
 
     public AcquisitionService() {
-        this(new AcquisitionDAO(), new BookDAO(), new AuditService());
+        this(new AcquisitionDAO(), new BookDAO(), new AuditService(),
+                new ReservationDAO(), new NotificationService());
     }
 
     public AcquisitionService(AcquisitionDAO acquisitionDAO, BookDAO bookDAO,
                               AuditService auditService) {
+        this(acquisitionDAO, bookDAO, auditService, new ReservationDAO(),
+                new NotificationService());
+    }
+
+    public AcquisitionService(AcquisitionDAO acquisitionDAO, BookDAO bookDAO,
+                              AuditService auditService,
+                              ReservationDAO reservationDAO,
+                              NotificationService notificationService) {
+        if (acquisitionDAO == null || bookDAO == null || auditService == null
+                || reservationDAO == null || notificationService == null) {
+            throw new IllegalArgumentException("Request services cannot be null.");
+        }
         this.acquisitionDAO = acquisitionDAO;
         this.bookDAO = bookDAO;
         this.auditService = auditService;
+        this.reservationDAO = reservationDAO;
+        this.notificationService = notificationService;
     }
 
     public AcquisitionRequest submitRequest(AcquisitionRequest request)
@@ -46,6 +64,9 @@ public class AcquisitionService {
             }
             throw e;
         }
+        notifyRequester(request, AcquisitionRequest.PENDING,
+                "Your acquisition request for '" + request.getTitle()
+                + "' has been submitted for admin approval.");
         return request;
     }
 
@@ -122,6 +143,12 @@ public class AcquisitionService {
             }
             throw e;
         }
+        notifyRequester(request, "APPROVED",
+                "Your acquisition request for '" + request.getTitle()
+                + "' was approved and the book was added to the catalog.");
+        if (!newBook) {
+            notifyReservationAvailability(book.getBookId());
+        }
         return true;
     }
 
@@ -149,7 +176,33 @@ public class AcquisitionService {
             }
             throw e;
         }
+        notifyRequester(request, "REJECTED",
+                "Your acquisition request for '" + request.getTitle()
+                + "' was rejected. " + safe(reason, ""));
         return true;
+    }
+
+    private void notifyRequester(AcquisitionRequest request, String result,
+                                 String message) {
+        if (request.getRequestedBy() == null
+                || request.getRequestedBy().trim().isEmpty()) {
+            return;
+        }
+        try {
+            notificationService.sendNotificationOnce(request.getRequestedBy(),
+                    "ACQUISITION:" + request.getRequestId() + ":" + result, message);
+        } catch (DataAccessException e) {
+            System.err.println("Could not save acquisition notification: " + e.getMessage());
+        }
+    }
+
+    private void notifyReservationAvailability(String bookId) {
+        try {
+            notificationService.notifyReservationAvailability(
+                    bookId, bookDAO, reservationDAO);
+        } catch (DataAccessException e) {
+            System.err.println("Could not save reservation notification: " + e.getMessage());
+        }
     }
 
     private AcquisitionRequest requirePending(String id) throws DataAccessException {

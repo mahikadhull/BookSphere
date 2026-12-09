@@ -1,25 +1,38 @@
 package service;
 
 import dao.StudentDAO;
+import dao.LoanDAO;
+import dao.ReservationDAO;
 import exception.DataAccessException;
 import exception.StudentNotFoundException;
 import java.util.List;
+import model.Loan;
+import model.Reservation;
 import model.Student;
 
 /** Applies student validation and business rules before calling StudentDAO. */
 public class StudentService {
 
     private final StudentDAO studentDAO;
+    private final LoanDAO loanDAO;
+    private final ReservationDAO reservationDAO;
 
     public StudentService() {
         this(new StudentDAO());
     }
 
     public StudentService(StudentDAO studentDAO) {
-        if (studentDAO == null) {
-            throw new IllegalArgumentException("Student storage cannot be null.");
+        this(studentDAO, new LoanDAO(), new ReservationDAO());
+    }
+
+    public StudentService(StudentDAO studentDAO, LoanDAO loanDAO,
+                          ReservationDAO reservationDAO) {
+        if (studentDAO == null || loanDAO == null || reservationDAO == null) {
+            throw new IllegalArgumentException("Storage cannot be null.");
         }
         this.studentDAO = studentDAO;
+        this.loanDAO = loanDAO;
+        this.reservationDAO = reservationDAO;
     }
 
     /** Validates and registers a student. */
@@ -137,9 +150,22 @@ public class StudentService {
     public boolean deleteStudentByRollNumber(String rollNumber)
             throws StudentNotFoundException, DataAccessException {
         requireValue(rollNumber, "Roll number");
-        if (studentDAO.findStudentByRollNumber(rollNumber.trim()) == null) {
+        Student student = studentDAO.findStudentByRollNumber(rollNumber.trim());
+        if (student == null) {
             throw new StudentNotFoundException(
                     "No student found with roll number: " + rollNumber.trim());
+        }
+        for (Loan loan : loanDAO.getAllLoans()) {
+            if (loan.getStudentId().equalsIgnoreCase(student.getUserId())) {
+                throw new IllegalArgumentException(
+                        "Student has loan records and cannot be deleted.");
+            }
+        }
+        for (Reservation reservation : reservationDAO.getAllReservations()) {
+            if (reservation.getStudentId().equalsIgnoreCase(student.getUserId())) {
+                throw new IllegalArgumentException(
+                        "Student has reservation records and cannot be deleted.");
+            }
         }
         if (!studentDAO.deleteStudentByRollNumber(rollNumber.trim())) {
             throw new IllegalArgumentException("The student could not be deleted.");

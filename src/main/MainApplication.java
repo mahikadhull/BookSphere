@@ -1,24 +1,32 @@
 package main;
 
-import dao.BookDAO;
-import dao.StudentDAO;
 import dao.AcquisitionDAO;
+import dao.BookDAO;
 import dao.LoanDAO;
+import dao.ReservationDAO;
+import dao.StudentRequestDAO;
+import dao.StudentDAO;
 import exception.DataAccessException;
 import exception.StudentNotFoundException;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Scanner;
-import model.Book;
 import model.AcquisitionRequest;
 import model.AuditLog;
+import model.Book;
 import model.Librarian;
 import model.Student;
+import model.StudentRequest;
 import model.User;
-import service.AuthenticationService;
 import service.AcquisitionService;
 import service.AuditService;
+import service.AuthenticationService;
 import service.BookService;
+import service.CirculationService;
+import service.NotificationService;
 import service.ReportService;
+import service.ReservationService;
+import service.StudentRequestService;
 import service.StudentService;
 import ui.AdminMenu;
 import ui.Menu;
@@ -33,6 +41,8 @@ public class MainApplication {
             runApplication();
         } catch (DataAccessException e) {
             System.err.println("Application storage error: " + e.getMessage());
+        } catch (NoSuchElementException e) {
+            System.out.println("\nInput ended. Exiting BookSphere.");
         }
     }
 
@@ -42,8 +52,20 @@ public class MainApplication {
 
         StudentDAO studentDAO = new StudentDAO();
         BookDAO bookDAO = new BookDAO();
+        LoanDAO loanDAO = new LoanDAO();
+        ReservationDAO reservationDAO = new ReservationDAO();
         StudentService studentService = new StudentService(studentDAO);
         BookService bookService = new BookService(bookDAO);
+        NotificationService notificationService = new NotificationService();
+        AuditService auditService = new AuditService();
+        CirculationService circulationService = new CirculationService(
+                loanDAO, bookDAO, studentDAO, reservationDAO, notificationService);
+        ReservationService reservationService = new ReservationService(
+                reservationDAO, bookDAO, studentDAO, notificationService);
+        StudentRequestService studentRequestService =
+                new StudentRequestService(new StudentRequestDAO(),
+                        studentDAO, bookDAO, loanDAO, reservationDAO,
+                        circulationService, reservationService, notificationService);
 
         Librarian librarian = new Librarian(
                 "A001", "Library Admin", "admin@booksphere.com",
@@ -59,14 +81,17 @@ public class MainApplication {
         AuthenticationService authenticationService =
                 new AuthenticationService(studentDAO, librarian);
 
-        AcquisitionService acquisitionService = new AcquisitionService();
-        AuditService auditService = new AuditService();
+        AcquisitionService acquisitionService = new AcquisitionService(
+                new AcquisitionDAO(), bookDAO, auditService, reservationDAO,
+                notificationService);
         ReportService reportService = new ReportService(
-                bookDAO, studentDAO, new LoanDAO(), new AcquisitionDAO(), auditService);
+                bookDAO, studentDAO, loanDAO, new AcquisitionDAO(), auditService);
 
         Menu menu = new Menu();
         AdminMenu adminMenu = new AdminMenu();
-        StudentMenu studentMenu = new StudentMenu(scanner);
+        StudentMenu studentMenu = new StudentMenu(scanner, bookService,
+                circulationService, reservationService, acquisitionService,
+                notificationService, studentRequestService);
 
         System.out.println("================================");
         System.out.println("       WELCOME TO BOOKSPHERE");
@@ -81,12 +106,12 @@ public class MainApplication {
                 case 1:
                     login(scanner, authenticationService, adminMenu, studentMenu,
                             studentService, bookService, acquisitionService, auditService,
-                            reportService, true);
+                            reportService, studentRequestService, true);
                     break;
                 case 2:
                     login(scanner, authenticationService, adminMenu, studentMenu,
                             studentService, bookService, acquisitionService, auditService,
-                            reportService, false);
+                            reportService, studentRequestService, false);
                     break;
                 case 3:
                     registerStudent(scanner, studentService);
@@ -106,13 +131,18 @@ public class MainApplication {
     }
 
     private static int readInt(Scanner scanner) {
-        while (!scanner.hasNextInt()) {
+        while (true) {
+            if (!scanner.hasNext()) {
+                throw new NoSuchElementException("Input ended.");
+            }
+            if (scanner.hasNextInt()) {
+                int value = scanner.nextInt();
+                scanner.nextLine();
+                return value;
+            }
             System.out.print("Please enter a valid number: ");
             scanner.nextLine();
         }
-        int value = scanner.nextInt();
-        scanner.nextLine();
-        return value;
     }
 
     private static void registerStudent(Scanner scanner, StudentService studentService) {
@@ -152,6 +182,7 @@ public class MainApplication {
                               AcquisitionService acquisitionService,
                               AuditService auditService,
                               ReportService reportService,
+                              StudentRequestService studentRequestService,
                               boolean adminLogin) {
         System.out.print("Enter email: ");
         String email = scanner.nextLine().trim();
@@ -183,7 +214,8 @@ public class MainApplication {
                         case 3: displayBooks(bookService); break;
                         case 4: displayStudents(studentService); break;
                         case 5: displayReports(reportService); break;
-                        case 6: manageAcquisitions(scanner, acquisitionService, user.getUserId()); break;
+                        case 6: manageRequests(scanner, acquisitionService,
+                                studentRequestService, user.getUserId()); break;
                         case 7: displayAuditLogs(auditService); break;
                         case 8: displayAllReports(reportService); break;
                         case 9:
@@ -360,75 +392,113 @@ public class MainApplication {
                 + "\n----------------------------");
     }
 
-    private static void manageAcquisitions(Scanner scanner,
-            AcquisitionService acquisitionService, String librarianId)
+    private static void manageRequests(Scanner scanner,
+            AcquisitionService acquisitionService,
+            StudentRequestService studentRequestService,
+            String librarianId)
             throws DataAccessException {
         boolean back = false;
         while (!back) {
-            System.out.println("\n========== ACQUISITION REQUESTS ==========");
-            System.out.println("1. View all requests\n2. View pending requests");
-            System.out.println("3. Submit a request\n4. Approve a request");
-            System.out.println("5. Reject a request\n6. Back");
+            System.out.println("\n========== STUDENT REQUESTS AND ACQUISITIONS ==========");
+            System.out.println("1. View pending requests");
+            System.out.println("2. View all requests");
+            System.out.println("3. Approve student request");
+            System.out.println("4. Reject student request");
+            System.out.println("5. Approve acquisition request");
+            System.out.println("6. Reject acquisition request");
+            System.out.println("7. Back");
             System.out.print("Enter your choice: ");
             int choice = readInt(scanner);
             switch (choice) {
                 case 1:
-                    printAcquisitionRequests(acquisitionService.getAllRequests());
+                    printRequestLists(
+                            studentRequestService.getPendingRequests(),
+                            acquisitionService.getPendingRequests(),
+                            "PENDING REQUESTS");
                     break;
                 case 2:
-                    printAcquisitionRequests(acquisitionService.getPendingRequests());
+                    printRequestLists(
+                            studentRequestService.getAllRequests(),
+                            acquisitionService.getAllRequests(),
+                            "ALL REQUESTS");
                     break;
-                case 3: {
-                    System.out.print("Book title: ");
-                    String title = scanner.nextLine().trim();
-                    System.out.print("Author: ");
-                    String author = scanner.nextLine().trim();
-                    System.out.print("ISBN: ");
-                    String isbn = scanner.nextLine().trim();
-                    System.out.print("Publisher: ");
-                    String publisher = scanner.nextLine().trim();
-                    System.out.print("Publication year: ");
-                    int year = readInt(scanner);
-                    System.out.print("Category: ");
-                    String category = scanner.nextLine().trim();
-                    System.out.print("Shelf location: ");
-                    String shelf = scanner.nextLine().trim();
-                    System.out.print("Quantity: ");
-                    int quantity = readInt(scanner);
-                    AcquisitionRequest request = new AcquisitionRequest(
-                            title, author, isbn, publisher, year, category,
-                            shelf, quantity, librarianId);
-                    acquisitionService.submitRequest(request);
-                    System.out.println("Request submitted. Request ID: " + request.getRequestId());
+                case 3:
+                    System.out.print("Student request ID to approve: ");
+                    try {
+                        studentRequestService.approveRequest(
+                                scanner.nextLine().trim(), librarianId);
+                        System.out.println("Student request approved and completed.");
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        System.out.println("Could not approve request: " + e.getMessage());
+                    }
                     break;
-                }
-                case 4:
-                    System.out.print("Enter request ID to approve: ");
-                    if (acquisitionService.approveRequest(scanner.nextLine().trim(), librarianId))
-                        System.out.println("Request approved and inventory updated.");
-                    break;
-                case 5:
-                    System.out.print("Enter request ID to reject: ");
+                case 4: {
+                    System.out.print("Student request ID to reject: ");
                     String id = scanner.nextLine().trim();
                     System.out.print("Reason: ");
                     String reason = scanner.nextLine().trim();
-                    if (acquisitionService.rejectRequest(id, librarianId, reason))
-                        System.out.println("Request rejected.");
+                    try {
+                        studentRequestService.rejectRequest(id, librarianId, reason);
+                        System.out.println("Student request rejected.");
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        System.out.println("Could not reject request: " + e.getMessage());
+                    }
                     break;
-                case 6: back = true; break;
+                }
+                case 5:
+                    System.out.print("Acquisition request ID to approve: ");
+                    try {
+                        if (acquisitionService.approveRequest(
+                                scanner.nextLine().trim(), librarianId)) {
+                            System.out.println("Acquisition request approved and inventory updated.");
+                        }
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        System.out.println("Could not approve request: " + e.getMessage());
+                    }
+                    break;
+                case 6: {
+                    System.out.print("Acquisition request ID to reject: ");
+                    String id = scanner.nextLine().trim();
+                    System.out.print("Reason: ");
+                    String reason = scanner.nextLine().trim();
+                    try {
+                        if (acquisitionService.rejectRequest(id, librarianId, reason)) {
+                            System.out.println("Acquisition request rejected.");
+                        }
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        System.out.println("Could not reject request: " + e.getMessage());
+                    }
+                    break;
+                }
+                case 7: back = true; break;
                 default: System.out.println("Invalid choice.");
             }
         }
     }
 
-    private static void printAcquisitionRequests(List<AcquisitionRequest> requests) {
-        System.out.println("\n========== ACQUISITION REQUEST LIST ==========");
-        if (requests.isEmpty()) {
-            System.out.println("No acquisition requests found.");
+    private static void printRequestLists(List<StudentRequest> studentRequests,
+            List<AcquisitionRequest> acquisitionRequests, String heading) {
+        System.out.println("\n========== " + heading + " ==========");
+        if (studentRequests.isEmpty() && acquisitionRequests.isEmpty()) {
+            System.out.println("No requests found.");
             return;
         }
-        for (AcquisitionRequest request : requests)
-            System.out.println("\n" + request + "\n----------------------------");
+        System.out.println("\n--- Student Requests ---");
+        if (studentRequests.isEmpty()) {
+            System.out.println("No student requests.");
+        } else {
+            for (StudentRequest request : studentRequests) {
+                System.out.println("\n" + request + "\n----------------------------");
+            }
+        }
+        System.out.println("\n--- Acquisition Requests ---");
+        if (acquisitionRequests.isEmpty()) {
+            System.out.println("No acquisition requests.");
+        } else {
+            for (AcquisitionRequest request : acquisitionRequests) {
+                System.out.println("\n" + request + "\n----------------------------");
+            }
+        }
     }
 
     private static void displayAuditLogs(AuditService auditService)

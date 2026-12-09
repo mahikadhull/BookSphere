@@ -12,16 +12,26 @@ public class Notification implements Serializable {
     private String notificationId;
     private String userId;
     private String message;
+    private String referenceId;
     private LocalDateTime createdAt;
     private boolean read;
 
     public Notification(String userId, String message) {
+        this(userId, message, null);
+    }
+
+    public Notification(String userId, String message, String referenceId) {
         this("NTF-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(),
-                userId, message, LocalDateTime.now(), false);
+                userId, message, LocalDateTime.now(), false, referenceId);
     }
 
     public Notification(String notificationId, String userId, String message,
                         LocalDateTime createdAt, boolean read) {
+        this(notificationId, userId, message, createdAt, read, null);
+    }
+
+    public Notification(String notificationId, String userId, String message,
+                        LocalDateTime createdAt, boolean read, String referenceId) {
         if (isBlank(notificationId) || isBlank(userId) || isBlank(message)) {
             throw new IllegalArgumentException(
                     "Notification ID, user ID and message are required.");
@@ -29,6 +39,7 @@ public class Notification implements Serializable {
         this.notificationId = notificationId.trim();
         this.userId = userId.trim();
         this.message = message.trim();
+        this.referenceId = referenceId == null ? null : referenceId.trim();
         this.createdAt = createdAt == null ? LocalDateTime.now() : createdAt;
         this.read = read;
     }
@@ -40,6 +51,7 @@ public class Notification implements Serializable {
     public String getNotificationId() { return notificationId; }
     public String getUserId() { return userId; }
     public String getMessage() { return message; }
+    public String getReferenceId() { return referenceId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public boolean isRead() { return read; }
 

@@ -2,6 +2,7 @@
 package ui;
 
 import java.util.Scanner;
+import java.util.NoSuchElementException;
 
 public class InputHandler {
 
@@ -19,6 +20,10 @@ public class InputHandler {
 
         while (true) {
             System.out.print(message);
+
+            if (!scanner.hasNext()) {
+                throw new NoSuchElementException("Input ended.");
+            }
 
             if (scanner.hasNextInt()) {
                 int choice = scanner.nextInt();

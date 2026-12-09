@@ -2,6 +2,7 @@ package service;
 
 import dao.BookDAO;
 import dao.LoanDAO;
+import dao.ReservationDAO;
 import dao.StudentDAO;
 import exception.BookNotFoundException;
 import exception.BookUnavailableException;
@@ -11,6 +12,7 @@ import exception.StudentNotFoundException;
 import model.Book;
 import model.BookCopy;
 import model.Loan;
+import model.Reservation;
 import model.Student;
 
 import java.time.LocalDate;
@@ -22,20 +24,39 @@ public class CirculationService {
     private final LoanDAO    loanDAO;
     private final BookDAO    bookDAO;
     private final StudentDAO studentDAO;
+    private final ReservationDAO reservationDAO;
+    private final NotificationService notificationService;
 
     // Constructor
     public CirculationService() {
-        this(new LoanDAO(), new BookDAO(), new StudentDAO());
+        this(new LoanDAO(), new BookDAO(), new StudentDAO(), new ReservationDAO(),
+                new NotificationService());
     }
 
     public CirculationService(LoanDAO loanDAO, BookDAO bookDAO,
                               StudentDAO studentDAO) {
-        if (loanDAO == null || bookDAO == null || studentDAO == null) {
+        this(loanDAO, bookDAO, studentDAO, new ReservationDAO(),
+                new NotificationService());
+    }
+
+    public CirculationService(LoanDAO loanDAO, BookDAO bookDAO,
+                             StudentDAO studentDAO, ReservationDAO reservationDAO) {
+        this(loanDAO, bookDAO, studentDAO, reservationDAO,
+                new NotificationService());
+    }
+
+    public CirculationService(LoanDAO loanDAO, BookDAO bookDAO,
+                              StudentDAO studentDAO, ReservationDAO reservationDAO,
+                              NotificationService notificationService) {
+        if (loanDAO == null || bookDAO == null || studentDAO == null
+                || reservationDAO == null || notificationService == null) {
             throw new IllegalArgumentException("DAOs cannot be null.");
         }
         this.loanDAO = loanDAO;
         this.bookDAO = bookDAO;
         this.studentDAO = studentDAO;
+        this.reservationDAO = reservationDAO;
+        this.notificationService = notificationService;
     }
 
     // ── Borrow a book ─────────────────────────────────────────────────────────
@@ -74,9 +95,24 @@ public class CirculationService {
                     "Book not found with ID: " + bookId);
         }
 
+        expireOldReservations();
+        Reservation waitingReservation = null;
+        List<Reservation> pendingReservations =
+                reservationDAO.findPendingReservationsByBook(bookId);
+        if (!pendingReservations.isEmpty()) {
+            waitingReservation = pendingReservations.get(0);
+            if (!waitingReservation.getStudentId().equalsIgnoreCase(studentId)) {
+                throw new BookUnavailableException(
+                        "This book is reserved for another student.");
+            }
+        }
+
         BookCopy availableCopy = null;
         for (BookCopy copy : book.getCopies()) {
-            if (copy.isAvailable()) {
+            boolean reservedForStudent = waitingReservation != null
+                    && waitingReservation.getStudentId().equalsIgnoreCase(studentId)
+                    && BookCopy.RESERVED.equalsIgnoreCase(copy.getStatus());
+            if (copy.isAvailable() || reservedForStudent) {
                 availableCopy = copy;
                 break;
             }
@@ -102,6 +138,8 @@ public class CirculationService {
         int previousBorrowedCount = student.getBorrowedBookCount();
         boolean bookSaved = false;
         boolean studentSaved = false;
+        boolean loanSaved = false;
+        boolean reservationSaved = false;
 
         try {
             availableCopy.setStatus(BookCopy.ISSUED);
@@ -110,7 +148,7 @@ public class CirculationService {
             }
             bookSaved = true;
 
-            student.borrowBook();
+            student.setBorrowedBookCount(activeLoans.size() + 1);
             if (!studentDAO.updateStudent(student)) {
                 throw new DataAccessException("Could not update the student's borrow count.");
             }
@@ -119,16 +157,29 @@ public class CirculationService {
             if (!loanDAO.saveLoan(loan)) {
                 throw new DataAccessException("Could not save the loan record.");
             }
+            loanSaved = true;
+
+            if (waitingReservation != null) {
+                waitingReservation.setStatus(Reservation.FULFILLED);
+                if (!reservationDAO.updateReservation(waitingReservation)) {
+                    throw new DataAccessException(
+                            "Could not update the reservation record.");
+                }
+                reservationSaved = true;
+            }
         } catch (DataAccessException e) {
             rollbackBorrow(book, availableCopy, previousCopyStatus, bookSaved,
-                    student, previousBorrowedCount, studentSaved, e);
+                    student, previousBorrowedCount, studentSaved, loan,
+                    loanSaved, waitingReservation, reservationSaved, e);
             throw e;
         } catch (RuntimeException e) {
             rollbackBorrow(book, availableCopy, previousCopyStatus, bookSaved,
-                    student, previousBorrowedCount, studentSaved, e);
+                    student, previousBorrowedCount, studentSaved, loan,
+                    loanSaved, waitingReservation, reservationSaved, e);
             throw e;
         }
 
+        notifyReservationAvailability(book.getBookId());
         return loan;
     }
 
@@ -189,7 +240,9 @@ public class CirculationService {
             }
             bookSaved = true;
 
-            student.returnBook();
+            List<Loan> activeLoans = loanDAO.findActiveLoansByStudent(
+                    student.getUserId());
+            student.setBorrowedBookCount(Math.max(0, activeLoans.size() - 1));
             if (!studentDAO.updateStudent(student)) {
                 throw new DataAccessException("Could not update the student's borrow count.");
             }
@@ -213,13 +266,45 @@ public class CirculationService {
             throw e;
         }
 
+        expireOldReservations();
+        notifyReservationAvailability(loan.getBookId());
         return loan;
+    }
+
+    private void notifyReservationAvailability(String bookId) {
+        try {
+            notificationService.notifyReservationAvailability(
+                    bookId, bookDAO, reservationDAO);
+        } catch (DataAccessException e) {
+            System.err.println("Could not save reservation notification: " + e.getMessage());
+        }
     }
 
     private void rollbackBorrow(Book book, BookCopy copy, String oldCopyStatus,
                                 boolean bookSaved, Student student,
                                 int oldBorrowedCount, boolean studentSaved,
+                                Loan loan, boolean loanSaved,
+                                Reservation reservation, boolean reservationSaved,
                                 Throwable originalFailure) {
+        if (reservationSaved && reservation != null) {
+            try {
+                reservation.setStatus(Reservation.PENDING);
+                if (!reservationDAO.updateReservation(reservation)) {
+                    throw new DataAccessException("Could not restore reservation data.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
+        if (loanSaved) {
+            try {
+                if (!loanDAO.deleteLoan(loan.getLoanId())) {
+                    throw new DataAccessException("Could not remove the unsaved loan.");
+                }
+            } catch (Exception rollbackFailure) {
+                originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
         if (studentSaved) {
             try {
                 student.setBorrowedBookCount(oldBorrowedCount);
@@ -238,6 +323,19 @@ public class CirculationService {
                 }
             } catch (Exception rollbackFailure) {
                 originalFailure.addSuppressed(rollbackFailure);
+            }
+        }
+    }
+
+    private void expireOldReservations() throws DataAccessException {
+        for (Reservation reservation : reservationDAO.getAllReservations()) {
+            if (reservation.isExpired()) {
+                reservation.setStatus(Reservation.EXPIRED);
+                if (!reservationDAO.updateReservation(reservation)) {
+                    throw new DataAccessException(
+                            "Could not update reservation: "
+                            + reservation.getReservationId());
+                }
             }
         }
     }
