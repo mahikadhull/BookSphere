@@ -141,6 +141,21 @@ public class LoanDAO {
         return false;
     }
 
+    public boolean deleteLoan(String loanId) throws DataAccessException {
+        if (loanId == null) {
+            return false;
+        }
+        List<Loan> loans = getAllLoans();
+        for (int i = 0; i < loans.size(); i++) {
+            if (loans.get(i).getLoanId().equalsIgnoreCase(loanId)) {
+                loans.remove(i);
+                saveLoans(loans);
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Persist the loan list to disk
     private void saveLoans(List<Loan> loans)
             throws DataAccessException {

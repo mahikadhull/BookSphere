@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import model.Book;
+import model.BookCopy;
 import model.Reservation;
 import model.Student;
 
@@ -19,20 +20,30 @@ public class ReservationService {
     private final ReservationDAO reservationDAO;
     private final BookDAO        bookDAO;
     private final StudentDAO     studentDAO;
+    private final NotificationService notificationService;
 
     // Constructor
     public ReservationService() {
-        this(new ReservationDAO(), new BookDAO(), new StudentDAO());
+        this(new ReservationDAO(), new BookDAO(), new StudentDAO(),
+                new NotificationService());
     }
 
     public ReservationService(ReservationDAO reservationDAO, BookDAO bookDAO,
                               StudentDAO studentDAO) {
-        if (reservationDAO == null || bookDAO == null || studentDAO == null) {
+        this(reservationDAO, bookDAO, studentDAO, new NotificationService());
+    }
+
+    public ReservationService(ReservationDAO reservationDAO, BookDAO bookDAO,
+                              StudentDAO studentDAO,
+                              NotificationService notificationService) {
+        if (reservationDAO == null || bookDAO == null || studentDAO == null
+                || notificationService == null) {
             throw new IllegalArgumentException("DAOs cannot be null.");
         }
         this.reservationDAO = reservationDAO;
         this.bookDAO = bookDAO;
         this.studentDAO = studentDAO;
+        this.notificationService = notificationService;
     }
 
     // ── Place a reservation ───────────────────────────────────────────────────
@@ -63,6 +74,9 @@ public class ReservationService {
             throw new BookNotFoundException(
                     "Book not found with ID: " + bookId);
         }
+
+        // Expired reservations should not prevent a new reservation.
+        expireOldReservations();
 
         // 3. Reject duplicate pending reservation
         if (reservationDAO.hasPendingReservation(studentId, bookId)) {
@@ -123,31 +137,28 @@ public class ReservationService {
         }
 
         reservation.setStatus(Reservation.CANCELLED);
-        return reservationDAO.updateReservation(reservation);
+        if (!reservationDAO.updateReservation(reservation)) {
+            return false;
+        }
+        try {
+            releaseReservedCopiesIfNoPending(reservation.getBookId());
+            notifyReservationAvailability(reservation.getBookId());
+        } catch (DataAccessException e) {
+            reservation.setStatus(Reservation.PENDING);
+            try {
+                if (!reservationDAO.updateReservation(reservation)) {
+                    throw new DataAccessException(
+                            "Could not restore reservation data.");
+                }
+            } catch (DataAccessException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
+        return true;
     }
 
     // ── Fulfil a reservation ──────────────────────────────────────────────────
-
-    /**
-     * Marks a reservation as FULFILLED (called internally when a returned
-     * book satisfies the next waiting reservation).
-     *
-     * @param reservationId the ID of the reservation to fulfil
-     * @return true if updated successfully
-     */
-    public boolean fulfillReservation(String reservationId)
-            throws DataAccessException {
-
-        Reservation reservation =
-                reservationDAO.findReservationById(reservationId);
-
-        if (reservation == null || !reservation.isPending()) {
-            return false;
-        }
-
-        reservation.setStatus(Reservation.FULFILLED);
-        return reservationDAO.updateReservation(reservation);
-    }
 
     // ── Expire stale reservations ─────────────────────────────────────────────
 
@@ -169,11 +180,59 @@ public class ReservationService {
                             "Could not update reservation: "
                             + reservation.getReservationId());
                 }
+                try {
+                    releaseReservedCopiesIfNoPending(reservation.getBookId());
+                    notifyReservationAvailability(reservation.getBookId());
+                } catch (DataAccessException e) {
+                    reservation.setStatus(Reservation.PENDING);
+                    try {
+                        if (!reservationDAO.updateReservation(reservation)) {
+                            throw new DataAccessException(
+                                    "Could not restore reservation data.");
+                        }
+                    } catch (DataAccessException rollbackFailure) {
+                        e.addSuppressed(rollbackFailure);
+                    }
+                    throw e;
+                }
                 count++;
             }
         }
 
         return count;
+    }
+
+    private void releaseReservedCopiesIfNoPending(String bookId)
+            throws DataAccessException {
+        if (!reservationDAO.findPendingReservationsByBook(bookId).isEmpty()) {
+            return;
+        }
+
+        Book book = bookDAO.findBookById(bookId);
+        if (book == null) {
+            return;
+        }
+
+        boolean changed = false;
+        for (BookCopy copy : book.getCopies()) {
+            if (BookCopy.RESERVED.equalsIgnoreCase(copy.getStatus())) {
+                copy.setStatus(model.BookCopy.AVAILABLE);
+                changed = true;
+            }
+        }
+        if (changed && !bookDAO.updateBook(book)) {
+            throw new DataAccessException(
+                    "Could not release reserved copies for book: " + bookId);
+        }
+    }
+
+    private void notifyReservationAvailability(String bookId) {
+        try {
+            notificationService.notifyReservationAvailability(
+                    bookId, bookDAO, reservationDAO);
+        } catch (DataAccessException e) {
+            System.err.println("Could not save reservation notification: " + e.getMessage());
+        }
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────

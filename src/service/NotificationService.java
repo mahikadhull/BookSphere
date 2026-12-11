@@ -1,9 +1,19 @@
 package service;
 
+import dao.BookDAO;
 import dao.FileStorageDAO;
+import dao.ReservationDAO;
 import exception.DataAccessException;
+import model.Book;
+import model.BookCopy;
+import model.AcquisitionRequest;
+import model.Loan;
 import model.Notification;
+import model.Reservation;
+import model.StudentRequest;
 
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -13,6 +23,7 @@ import java.util.List;
 public class NotificationService {
 
     private static final String FILE_NAME = "notifications.dat";
+    private static final String EVENTS_FILE_NAME = "notification_events.dat";
 
     private final FileStorageDAO storage;
 
@@ -35,6 +46,160 @@ public class NotificationService {
         notifications.add(notification);
         saveNotifications(notifications);
         return notification;
+    }
+
+    /** Saves a notification once for the same user and event reference. */
+    public Notification sendNotificationOnce(String userId, String referenceId,
+                                             String message)
+            throws DataAccessException {
+        requireUserId(userId);
+        requireNotificationId(referenceId);
+        List<String> sentReferences = getSentReferences();
+        for (String sentReference : sentReferences) {
+            if (referenceId.equalsIgnoreCase(sentReference)) {
+                for (Notification oldNotification : getAllNotifications()) {
+                    if (referenceId.equalsIgnoreCase(oldNotification.getReferenceId())
+                            && oldNotification.getUserId().equalsIgnoreCase(userId.trim())) {
+                        return oldNotification;
+                    }
+                }
+                return null;
+            }
+        }
+        for (Notification notification : getAllNotifications()) {
+            if (notification.getUserId().equalsIgnoreCase(userId.trim())
+                    && referenceId.equalsIgnoreCase(notification.getReferenceId())) {
+                sentReferences.add(referenceId);
+                storage.saveData(EVENTS_FILE_NAME,
+                        new ArrayList<>(sentReferences));
+                return notification;
+            }
+        }
+
+        Notification notification = new Notification(userId, message, referenceId);
+        List<Notification> notifications = getAllNotifications();
+        notifications.add(notification);
+        saveNotifications(notifications);
+        sentReferences.add(referenceId);
+        storage.saveData(EVENTS_FILE_NAME, new ArrayList<>(sentReferences));
+        return notification;
+    }
+
+    /** Creates a reminder when a student's active loan is due today or tomorrow. */
+    public void notifyDueSoon(String userId, List<Loan> activeLoans)
+            throws DataAccessException {
+        LocalDate today = LocalDate.now();
+        for (Loan loan : activeLoans) {
+            if (loan == null || !loan.isActive() || loan.getDueDate() == null) {
+                continue;
+            }
+            long daysLeft = ChronoUnit.DAYS.between(today, loan.getDueDate());
+            if (daysLeft >= 0 && daysLeft <= 1) {
+                String dueText = daysLeft == 0 ? "today" : "tomorrow";
+                sendNotificationOnce(userId,
+                        "DUE:" + loan.getLoanId() + ":" + loan.getDueDate(),
+                        "Your loan " + loan.getLoanId() + " is due " + dueText
+                        + " (" + loan.getDueDate() + "). Please return the book.");
+            }
+        }
+    }
+
+    /** Recreates a missing notification from a student's saved request status. */
+    public void notifyStudentRequestStatus(StudentRequest request)
+            throws DataAccessException {
+        if (request == null) {
+            return;
+        }
+        String status = request.getStatus();
+        String message;
+        if (StudentRequest.PENDING.equalsIgnoreCase(status)) {
+            message = "Your " + request.getType().toLowerCase().replace('_', ' ')
+                    + " request is waiting for admin approval.";
+        } else if (StudentRequest.APPROVED.equalsIgnoreCase(status)) {
+            message = approvedRequestMessage(request);
+        } else if (StudentRequest.REJECTED.equalsIgnoreCase(status)) {
+            message = "Your student request was rejected. "
+                    + request.getDecisionNote();
+        } else {
+            return;
+        }
+        sendNotificationOnce(request.getStudentId(),
+                "STUDENT-REQUEST:" + request.getRequestId() + ":" + status,
+                message);
+    }
+
+    /** Recreates a missing notification from a saved acquisition status. */
+    public void notifyAcquisitionStatus(AcquisitionRequest request)
+            throws DataAccessException {
+        if (request == null || request.getRequestedBy() == null
+                || request.getRequestedBy().trim().isEmpty()) {
+            return;
+        }
+        String status = request.getStatus();
+        String message;
+        if (AcquisitionRequest.PENDING.equalsIgnoreCase(status)) {
+            message = "Your acquisition request for '" + request.getTitle()
+                    + "' is waiting for admin approval.";
+        } else if (AcquisitionRequest.APPROVED.equalsIgnoreCase(status)) {
+            message = "Your acquisition request for '" + request.getTitle()
+                    + "' was approved. " + request.getRemarks();
+        } else if (AcquisitionRequest.REJECTED.equalsIgnoreCase(status)) {
+            message = "Your acquisition request for '" + request.getTitle()
+                    + "' was rejected. " + request.getRemarks();
+        } else {
+            return;
+        }
+        sendNotificationOnce(request.getRequestedBy(),
+                "ACQUISITION:" + request.getRequestId() + ":" + status,
+                message);
+    }
+
+    private String approvedRequestMessage(StudentRequest request) {
+        switch (request.getType()) {
+            case StudentRequest.BORROW:
+                return "Your borrow request was approved. The book has been issued to you.";
+            case StudentRequest.RESERVE:
+                return "Your reservation request was approved. You will be notified when a copy is available.";
+            case StudentRequest.RETURN:
+                return "Your book return request was approved.";
+            case StudentRequest.CANCEL_RESERVATION:
+                return "Your reservation cancellation request was approved.";
+            default:
+                return "Your library request was approved.";
+        }
+    }
+
+    /** Notifies the first waiting student when a copy becomes available. */
+    public void notifyReservationAvailability(String bookId, BookDAO bookDAO,
+                                               ReservationDAO reservationDAO)
+            throws DataAccessException {
+        Book book = bookDAO.findBookById(bookId);
+        if (book == null) {
+            return;
+        }
+        List<Reservation> pending =
+                reservationDAO.findPendingReservationsByBook(bookId);
+        if (pending.isEmpty()) {
+            return;
+        }
+
+        boolean copyAvailable = false;
+        for (BookCopy copy : book.getCopies()) {
+            if (copy.isAvailable()
+                    || BookCopy.RESERVED.equalsIgnoreCase(copy.getStatus())) {
+                copyAvailable = true;
+                break;
+            }
+        }
+        if (!copyAvailable) {
+            return;
+        }
+
+        Reservation first = pending.get(0);
+        sendNotificationOnce(first.getStudentId(),
+                "RESERVATION-AVAILABLE:" + first.getReservationId(),
+                "A copy of '" + book.getTitle()
+                + "' is available for your reservation. Please submit a borrow request.");
     }
 
     /** Returns every saved notification. */
@@ -123,6 +288,20 @@ public class NotificationService {
         return updated;
     }
 
+    /** Deletes all notifications belonging to one user. */
+    public int clearAllNotifications(String userId) throws DataAccessException {
+        requireUserId(userId);
+        List<Notification> notifications = getAllNotifications();
+        int oldSize = notifications.size();
+        notifications.removeIf(notification ->
+                notification.getUserId().equalsIgnoreCase(userId.trim()));
+        int deleted = oldSize - notifications.size();
+        if (deleted > 0) {
+            saveNotifications(notifications);
+        }
+        return deleted;
+    }
+
     /** Deletes one of the user's notifications. */
     public boolean deleteNotification(String userId, String notificationId)
             throws DataAccessException {
@@ -145,6 +324,20 @@ public class NotificationService {
     private void saveNotifications(List<Notification> notifications)
             throws DataAccessException {
         storage.saveData(FILE_NAME, new ArrayList<>(notifications));
+    }
+
+    private List<String> getSentReferences() throws DataAccessException {
+        if (!storage.fileExists(EVENTS_FILE_NAME)) {
+            return new ArrayList<>();
+        }
+        List<?> saved = storage.loadData(EVENTS_FILE_NAME, List.class);
+        List<String> references = new ArrayList<>();
+        for (Object item : saved) {
+            if (item instanceof String) {
+                references.add((String) item);
+            }
+        }
+        return references;
     }
 
     private void requireUserId(String userId) {

@@ -61,7 +61,6 @@ public class FileStorageDAO {
         if (!Files.exists(file)) {
             throw new DataAccessException("Data file not found: " + fileName);
         }
-
         try (ObjectInputStream input =
                 new ObjectInputStream(new FileInputStream(file.toFile()))) {
 
