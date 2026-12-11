@@ -1,10 +1,8 @@
 package model;
 
-import java.io.Serializable;
 
-public class ShelfLocation implements Serializable {
+public class ShelfLocation  {
 
-    private static final long serialVersionUID = 1L;
 
     private String locationId;
     private String rackNumber;

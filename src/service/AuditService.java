@@ -1,21 +1,21 @@
 package service;
 
-import dao.FileStorageDAO;
+import dao.JdbcStorageDAO;
 import exception.DataAccessException;
 import model.AuditLog;
 import java.util.ArrayList;
 import java.util.List;
 
 public class AuditService {
-    private static final String FILE_NAME = "audit_logs.dat";
-    private final FileStorageDAO storage;
+    private static final String BUCKET = "audit_logs";
+    private final JdbcStorageDAO storage;
 
-    public AuditService() { storage = new FileStorageDAO(); }
+    public AuditService() { storage = new JdbcStorageDAO(); }
 
     @SuppressWarnings("unchecked")
     public List<AuditLog> getAllLogs() throws DataAccessException {
-        if (!storage.fileExists(FILE_NAME)) return new ArrayList<>();
-        List<?> saved = storage.loadData(FILE_NAME, List.class);
+        if (!storage.bucketExists(BUCKET)) return new ArrayList<>();
+        List<?> saved = storage.loadData(BUCKET, List.class);
         return new ArrayList<>((List<AuditLog>) saved);
     }
 
@@ -24,7 +24,7 @@ public class AuditService {
         AuditLog entry = new AuditLog(userId, action, entityType, entityId, details);
         List<AuditLog> logs = getAllLogs();
         logs.add(entry);
-        storage.saveData(FILE_NAME, new ArrayList<>(logs));
+        storage.saveData(BUCKET, new ArrayList<>(logs));
         return entry;
     }
 

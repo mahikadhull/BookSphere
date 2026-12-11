@@ -1,11 +1,9 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDate;
 
-public class Loan implements Serializable {
+public class Loan  {
 
-    private static final long serialVersionUID = 1L;
 
     // Loan status constants
     public static final String ACTIVE   = "ACTIVE";

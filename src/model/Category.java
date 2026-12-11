@@ -1,10 +1,8 @@
 package model;
 
-import java.io.Serializable;
 
-public class Category implements Serializable {
+public class Category  {
 
-    private static final long serialVersionUID = 1L;
 
     private String categoryId;
     private String categoryName;

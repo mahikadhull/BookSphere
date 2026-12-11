@@ -1,11 +1,9 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDate;
 
-public class Reservation implements Serializable {
+public class Reservation  {
 
-    private static final long serialVersionUID = 1L;
 
     // Reservation status constants
     public static final String PENDING   = "PENDING";

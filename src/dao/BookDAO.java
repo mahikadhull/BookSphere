@@ -8,32 +8,31 @@ import java.util.List;
 
 public class BookDAO {
 
-    private static final String FILE_NAME = "books.dat";
+    private static final String BUCKET = "books";
 
-    private final FileStorageDAO fileStorageDAO;
+    private final JdbcStorageDAO storage;
 
     // Constructor
     public BookDAO() {
-        this.fileStorageDAO = new FileStorageDAO();
+        this.storage = new JdbcStorageDAO();
     }
 
-    // Retrieve all books from file
+    // Retrieve all books from MySQL
     public List<Book> getAllBooks()
             throws DataAccessException {
 
-        // If file does not exist, return empty list
-        if (!fileStorageDAO.fileExists(FILE_NAME)) {
+        if (!storage.bucketExists(BUCKET)) {
             return new ArrayList<>();
         }
 
         List<?> savedBooks =
-                fileStorageDAO.loadData(FILE_NAME, List.class);
+                storage.loadData(BUCKET, List.class);
 
         List<Book> books = new ArrayList<>();
         for (Object item : savedBooks) {
             if (!(item instanceof Book)) {
                 throw new DataAccessException(
-                        "Book data file contains an invalid record.");
+                        "MySQL returned an invalid book record.");
             }
             books.add((Book) item);
         }
@@ -152,8 +151,8 @@ public class BookDAO {
     private void saveBooks(List<Book> books)
             throws DataAccessException {
 
-        fileStorageDAO.saveData(
-                FILE_NAME,
+        storage.saveData(
+                BUCKET,
                 new ArrayList<Book>(books)
         );
     }

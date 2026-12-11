@@ -6,19 +6,20 @@ import model.Student;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Persists student records in the application's serialized data store. */
+/** Persists student records in MySQL. */
 public class StudentDAO {
 
-    private static final String FILE_NAME = "students.dat";
+    private static final String BUCKET = "students";
     private static final Object STORAGE_LOCK = new Object();
+    private static volatile boolean legacyStudentWarningShown;
 
-    private final FileStorageDAO storage;
+    private final JdbcStorageDAO storage;
 
     public StudentDAO() {
-        this(new FileStorageDAO());
+        this(new JdbcStorageDAO());
     }
 
-    public StudentDAO(FileStorageDAO storage) {
+    public StudentDAO(JdbcStorageDAO storage) {
         if (storage == null) {
             throw new IllegalArgumentException("Storage cannot be null.");
         }
@@ -88,24 +89,31 @@ public class StudentDAO {
 
     public List<Student> getAllStudents() throws DataAccessException {
         synchronized (STORAGE_LOCK) {
-            if (!storage.fileExists(FILE_NAME)) {
+            if (!storage.bucketExists(BUCKET)) {
                 return new ArrayList<>();
             }
 
-            List<?> saved = storage.loadData(FILE_NAME, List.class);
+            List<?> saved = storage.loadData(BUCKET, List.class);
             List<Student> students = new ArrayList<>();
+            int skippedRecords = 0;
             for (Object item : saved) {
                 if (!(item instanceof Student)) {
-                    throw new DataAccessException(
-                            "Student data file contains an invalid record.");
+                    skippedRecords++;
+                    continue;
                 }
                 Student student = (Student) item;
                 if (isBlank(student.getUserId()) || isBlank(student.getEmail())
                         || isBlank(student.getRollNumber())) {
-                    throw new DataAccessException(
-                            "Student data file contains an incomplete record.");
+                    skippedRecords++;
+                    continue;
                 }
                 students.add(student);
+            }
+            if (skippedRecords > 0 && !legacyStudentWarningShown) {
+                legacyStudentWarningShown = true;
+                System.err.println("Skipped " + skippedRecords
+                        + " legacy student record(s) missing an ID, email, or roll number. "
+                        + "They remain in MySQL and can be repaired there.");
             }
             return students;
         }
@@ -216,6 +224,6 @@ public class StudentDAO {
     }
 
     private void saveStudents(List<Student> students) throws DataAccessException {
-        storage.saveData(FILE_NAME, new ArrayList<>(students));
+        storage.saveData(BUCKET, new ArrayList<>(students));
     }
 }

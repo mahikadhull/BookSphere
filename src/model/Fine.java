@@ -1,15 +1,13 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDate;
 import java.util.Objects;
 
 /**
  * Represents a monetary fine assessed for an overdue library loan.
  */
-public class Fine implements Serializable, Comparable<Fine> {
+public class Fine implements Comparable<Fine> {
 
-    private static final long serialVersionUID = 1L;
 
     public static final String UNPAID = "UNPAID";
     public static final String PAID   = "PAID";

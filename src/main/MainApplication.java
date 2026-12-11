@@ -233,7 +233,8 @@ public class MainApplication {
                         case 7: displayAuditLogs(auditService); break;
                         case 8: displayAllReports(reportService); break;
                         case 9: manageCirculation(scanner, circulationService, fineService, auditService, user.getUserId()); break;
-                        case 10: manageReservations(scanner, reservationService, auditService, user.getUserId()); break;
+                        case 10: manageReservations(scanner, reservationService,
+                                circulationService, auditService, user.getUserId()); break;
                         case 11: manageFines(scanner, fineService, auditService, user.getUserId()); break;
                         case 12:
                             loggedIn = false;
@@ -626,6 +627,7 @@ public class MainApplication {
 
     private static void manageReservations(Scanner scanner,
                                            ReservationService reservationService,
+                                           CirculationService circulationService,
                                            AuditService auditService,
                                            String librarianId)
             throws DataAccessException {
@@ -673,12 +675,20 @@ public class MainApplication {
                 case 3: {
                     System.out.print("Reservation ID to fulfill: ");
                     String id = scanner.nextLine().trim();
-                    if (reservationService.fulfillReservation(id)) {
-                        auditService.log(librarianId, "FULFILL_RESERVATION",
-                                "RESERVATION", id, "Fulfilled");
-                        System.out.println("Reservation fulfilled.");
-                    } else {
+                    Reservation reservation = reservationService.getReservationById(id);
+                    if (reservation == null || !reservation.isPending()) {
                         System.out.println("Reservation not found or not pending.");
+                        break;
+                    }
+                    try {
+                        Loan loan = circulationService.borrowBook(
+                                reservation.getStudentId(), reservation.getBookId());
+                        auditService.log(librarianId, "FULFILL_RESERVATION",
+                                "RESERVATION", id, "Issued loan " + loan.getLoanId());
+                        System.out.println("Reservation fulfilled with loan:\n" + loan);
+                    } catch (StudentNotFoundException | BookNotFoundException
+                             | BookUnavailableException | BorrowLimitExceededException e) {
+                        System.out.println("Could not fulfill reservation: " + e.getMessage());
                     }
                     break;
                 }

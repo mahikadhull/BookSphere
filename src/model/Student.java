@@ -1,11 +1,9 @@
 
 package model;
 
-import java.io.Serializable;
 
-public class Student extends User implements Serializable {
+public class Student extends User  {
 
-    private static final long serialVersionUID = 1L;
 
     private String rollNumber;
     private String department;

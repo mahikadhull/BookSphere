@@ -9,25 +9,25 @@ import java.util.List;
 
 public class ReviewDAO {
 
-    private static final String FILE_NAME = "reviews.dat";
+    private static final String BUCKET = "reviews";
 
-    private final FileStorageDAO fileStorageDAO;
+    private final JdbcStorageDAO storage;
 
     // Constructor
     public ReviewDAO() {
-        fileStorageDAO = new FileStorageDAO();
+        storage = new JdbcStorageDAO();
     }
 
     // Get all reviews
     public List<BookReview> getAllReviews()
             throws DataAccessException {
 
-        if (!fileStorageDAO.fileExists(FILE_NAME)) {
+        if (!storage.bucketExists(BUCKET)) {
             return new ArrayList<>();
         }
 
         List<?> savedReviews =
-                fileStorageDAO.loadData(FILE_NAME, List.class);
+                storage.loadData(BUCKET, List.class);
 
         List<BookReview> reviews = new ArrayList<>();
 
@@ -66,9 +66,8 @@ public class ReviewDAO {
 
         reviews.add(review);
 
-        // Save reviews in file
-        fileStorageDAO.saveData(
-                FILE_NAME,
+        storage.saveData(
+                BUCKET,
                 new ArrayList<BookReview>(reviews)
         );
 

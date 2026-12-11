@@ -1,13 +1,11 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDate;
 import java.util.UUID;
 
 /** A student request that must be approved by an administrator. */
-public class StudentRequest implements Serializable {
+public class StudentRequest  {
 
-    private static final long serialVersionUID = 1L;
 
     public static final String BORROW = "BORROW";
     public static final String RESERVE = "RESERVE";

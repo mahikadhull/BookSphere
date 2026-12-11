@@ -1,12 +1,10 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDate;
 
 /** Reads request records saved before the model was renamed to StudentRequest. */
-public class StudentActionRequest implements Serializable {
+public class StudentActionRequest  {
 
-    private static final long serialVersionUID = 1L;
 
     private final String requestId;
     private final String studentId;

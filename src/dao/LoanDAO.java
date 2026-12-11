@@ -8,25 +8,25 @@ import java.util.List;
 
 public class LoanDAO {
 
-    private static final String FILE_NAME = "loans.dat";
+    private static final String BUCKET = "loans";
 
-    private final FileStorageDAO fileStorageDAO;
+    private final JdbcStorageDAO storage;
 
     // Constructor
     public LoanDAO() {
-        this.fileStorageDAO = new FileStorageDAO();
+        this.storage = new JdbcStorageDAO();
     }
 
-    // Retrieve all loans from file
+    // Retrieve all loans from MySQL
     @SuppressWarnings("unchecked")
     public List<Loan> getAllLoans()
             throws DataAccessException {
 
-        if (!fileStorageDAO.fileExists(FILE_NAME)) {
+        if (!storage.bucketExists(BUCKET)) {
             return new ArrayList<>();
         }
 
-        List<?> saved = fileStorageDAO.loadData(FILE_NAME, List.class);
+        List<?> saved = storage.loadData(BUCKET, List.class);
 
         return new ArrayList<>((List<Loan>) saved);
     }
@@ -156,10 +156,10 @@ public class LoanDAO {
         return false;
     }
 
-    // Persist the loan list to disk
+    // Persist the loan list to MySQL
     private void saveLoans(List<Loan> loans)
             throws DataAccessException {
 
-        fileStorageDAO.saveData(FILE_NAME, new ArrayList<>(loans));
+        storage.saveData(BUCKET, new ArrayList<>(loans));
     }
 }

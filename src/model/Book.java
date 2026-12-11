@@ -1,12 +1,10 @@
 package model;
 
-import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
-public class Book implements Serializable {
+public class Book  {
 
-    private static final long serialVersionUID = 1L;
 
     private String bookId;
     private String title;

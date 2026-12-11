@@ -1,12 +1,10 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDate;
 import java.util.UUID;
 
 /** Represents a request to purchase/add copies of a book to the library. */
-public class AcquisitionRequest implements Serializable {
-    private static final long serialVersionUID = 1L;
+public class AcquisitionRequest  {
 
     public static final String PENDING = "PENDING";
     public static final String APPROVED = "APPROVED";

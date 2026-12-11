@@ -1,11 +1,9 @@
 
 package model;
 
-import java.io.Serializable;
 
-public class BookReview implements Serializable {
+public class BookReview  {
 
-    private static final long serialVersionUID = 1L;
 
     private String reviewId;
     private String bookId;

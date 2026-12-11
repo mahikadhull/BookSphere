@@ -1,7 +1,7 @@
 package service;
 
 import dao.BookDAO;
-import dao.FileStorageDAO;
+import dao.JdbcStorageDAO;
 import dao.ReservationDAO;
 import exception.DataAccessException;
 import model.Book;
@@ -22,16 +22,16 @@ import java.util.List;
 /** Creates, retrieves and updates persisted user notifications. */
 public class NotificationService {
 
-    private static final String FILE_NAME = "notifications.dat";
-    private static final String EVENTS_FILE_NAME = "notification_events.dat";
+    private static final String BUCKET = "notifications";
+    private static final String EVENTS_BUCKET = "notification_events";
 
-    private final FileStorageDAO storage;
+    private final JdbcStorageDAO storage;
 
     public NotificationService() {
-        this(new FileStorageDAO());
+        this(new JdbcStorageDAO());
     }
 
-    public NotificationService(FileStorageDAO storage) {
+    public NotificationService(JdbcStorageDAO storage) {
         if (storage == null) {
             throw new IllegalArgumentException("Storage cannot be null.");
         }
@@ -70,7 +70,7 @@ public class NotificationService {
             if (notification.getUserId().equalsIgnoreCase(userId.trim())
                     && referenceId.equalsIgnoreCase(notification.getReferenceId())) {
                 sentReferences.add(referenceId);
-                storage.saveData(EVENTS_FILE_NAME,
+                storage.saveData(EVENTS_BUCKET,
                         new ArrayList<>(sentReferences));
                 return notification;
             }
@@ -81,7 +81,7 @@ public class NotificationService {
         notifications.add(notification);
         saveNotifications(notifications);
         sentReferences.add(referenceId);
-        storage.saveData(EVENTS_FILE_NAME, new ArrayList<>(sentReferences));
+        storage.saveData(EVENTS_BUCKET, new ArrayList<>(sentReferences));
         return notification;
     }
 
@@ -205,11 +205,11 @@ public class NotificationService {
     /** Returns every saved notification. */
     public List<Notification> getAllNotifications()
             throws DataAccessException {
-        if (!storage.fileExists(FILE_NAME)) {
+        if (!storage.bucketExists(BUCKET)) {
             return new ArrayList<>();
         }
 
-        List<?> saved = storage.loadData(FILE_NAME, List.class);
+        List<?> saved = storage.loadData(BUCKET, List.class);
         List<Notification> notifications = new ArrayList<>();
         for (Object item : saved) {
             if (item instanceof Notification) {
@@ -323,14 +323,14 @@ public class NotificationService {
 
     private void saveNotifications(List<Notification> notifications)
             throws DataAccessException {
-        storage.saveData(FILE_NAME, new ArrayList<>(notifications));
+        storage.saveData(BUCKET, new ArrayList<>(notifications));
     }
 
     private List<String> getSentReferences() throws DataAccessException {
-        if (!storage.fileExists(EVENTS_FILE_NAME)) {
+        if (!storage.bucketExists(EVENTS_BUCKET)) {
             return new ArrayList<>();
         }
-        List<?> saved = storage.loadData(EVENTS_FILE_NAME, List.class);
+        List<?> saved = storage.loadData(EVENTS_BUCKET, List.class);
         List<String> references = new ArrayList<>();
         for (Object item : saved) {
             if (item instanceof String) {

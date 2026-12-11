@@ -6,19 +6,19 @@ import model.StudentRequest;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Stores student action requests in the application data folder. */
+/** Stores student action requests in MySQL. */
 public class StudentRequestDAO {
 
-    private static final String FILE_NAME = "student_action_requests.dat";
-    private final FileStorageDAO storage = new FileStorageDAO();
+    private static final String BUCKET = "student_action_requests";
+    private final JdbcStorageDAO storage = new JdbcStorageDAO();
 
     @SuppressWarnings("unchecked")
     public List<StudentRequest> getAllRequests()
             throws DataAccessException {
-        if (!storage.fileExists(FILE_NAME)) {
+        if (!storage.bucketExists(BUCKET)) {
             return new ArrayList<>();
         }
-        List<?> saved = storage.loadData(FILE_NAME, List.class);
+        List<?> saved = storage.loadData(BUCKET, List.class);
         List<StudentRequest> requests = new ArrayList<>();
         for (Object item : saved) {
             if (item instanceof StudentRequest) {
@@ -85,6 +85,6 @@ public class StudentRequestDAO {
 
     private void save(List<StudentRequest> requests)
             throws DataAccessException {
-        storage.saveData(FILE_NAME, new ArrayList<>(requests));
+        storage.saveData(BUCKET, new ArrayList<>(requests));
     }
 }

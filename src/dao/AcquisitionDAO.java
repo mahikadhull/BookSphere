@@ -6,15 +6,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AcquisitionDAO {
-    private static final String FILE_NAME = "acquisition_requests.dat";
-    private final FileStorageDAO storage;
+    private static final String BUCKET = "acquisition_requests";
+    private final JdbcStorageDAO storage;
 
-    public AcquisitionDAO() { storage = new FileStorageDAO(); }
+    public AcquisitionDAO() { storage = new JdbcStorageDAO(); }
 
     @SuppressWarnings("unchecked")
     public List<AcquisitionRequest> getAllRequests() throws DataAccessException {
-        if (!storage.fileExists(FILE_NAME)) return new ArrayList<>();
-        List<?> saved = storage.loadData(FILE_NAME, List.class);
+        if (!storage.bucketExists(BUCKET)) return new ArrayList<>();
+        List<?> saved = storage.loadData(BUCKET, List.class);
         return new ArrayList<>((List<AcquisitionRequest>) saved);
     }
 
@@ -69,6 +69,6 @@ public class AcquisitionDAO {
     }
 
     private void save(List<AcquisitionRequest> requests) throws DataAccessException {
-        storage.saveData(FILE_NAME, new ArrayList<>(requests));
+        storage.saveData(BUCKET, new ArrayList<>(requests));
     }
 }

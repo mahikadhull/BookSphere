@@ -1,6 +1,6 @@
 package service;
 
-import dao.FileStorageDAO;
+import dao.JdbcStorageDAO;
 import dao.LoanDAO;
 import exception.DataAccessException;
 import model.Fine;
@@ -22,7 +22,7 @@ import java.util.UUID;
  */
 public class FineService {
 
-    private static final String FILE_NAME = "fines.dat";
+    private static final String BUCKET = "fines";
 
     /** Strategy interface for calculating overdue fine amounts. */
     public interface FineCalculationPolicy {
@@ -50,16 +50,16 @@ public class FineService {
         }
     }
 
-    private final FileStorageDAO storage;
+    private final JdbcStorageDAO storage;
     private final LoanDAO loanDAO;
     private final FineCalculationPolicy policy;
 
     public FineService() {
-        this(new FileStorageDAO(), new LoanDAO(),
+        this(new JdbcStorageDAO(), new LoanDAO(),
                 new StandardFinePolicy(Fine.DEFAULT_DAILY_RATE));
     }
 
-    public FineService(FileStorageDAO storage, LoanDAO loanDAO,
+    public FineService(JdbcStorageDAO storage, LoanDAO loanDAO,
                        FineCalculationPolicy policy) {
         if (storage == null || loanDAO == null || policy == null) {
             throw new IllegalArgumentException(
@@ -273,14 +273,14 @@ public class FineService {
 
     @SuppressWarnings("unchecked")
     private List<Fine> loadFines() throws DataAccessException {
-        if (!storage.fileExists(FILE_NAME)) {
+        if (!storage.bucketExists(BUCKET)) {
             return new ArrayList<>();
         }
-        List<?> saved = storage.loadData(FILE_NAME, List.class);
+        List<?> saved = storage.loadData(BUCKET, List.class);
         List<Fine> fines = new ArrayList<>();
         for (Object item : saved) {
             if (!(item instanceof Fine)) {
-                throw new DataAccessException("Fine data file contains an invalid record.");
+                throw new DataAccessException("MySQL returned an invalid fine record.");
             }
             fines.add((Fine) item);
         }
@@ -288,7 +288,7 @@ public class FineService {
     }
 
     private void saveFines(List<Fine> fines) throws DataAccessException {
-        storage.saveData(FILE_NAME, new ArrayList<>(fines));
+        storage.saveData(BUCKET, new ArrayList<>(fines));
     }
 
     private boolean isBlank(String value) {

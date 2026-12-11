@@ -1,13 +1,11 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
 /** A message saved for a BookSphere user. */
-public class Notification implements Serializable {
+public class Notification  {
 
-    private static final long serialVersionUID = 1L;
 
     private String notificationId;
     private String userId;

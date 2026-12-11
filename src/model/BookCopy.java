@@ -1,10 +1,8 @@
 package model;
 
-import java.io.Serializable;
 
-public class BookCopy implements Serializable {
+public class BookCopy  {
 
-    private static final long serialVersionUID = 1L;
 
     // Copy status constants
     public static final String AVAILABLE = "AVAILABLE";

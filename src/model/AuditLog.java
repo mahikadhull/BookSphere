@@ -1,12 +1,10 @@
 package model;
 
-import java.io.Serializable;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
 /** Records an action performed in BookSphere. */
-public class AuditLog implements Serializable {
-    private static final long serialVersionUID = 1L;
+public class AuditLog  {
 
     private String logId;
     private String userId;
