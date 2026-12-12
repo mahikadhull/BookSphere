@@ -18,6 +18,7 @@ import model.Student;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 public class CirculationService {
 
@@ -397,16 +398,17 @@ public class CirculationService {
     public List<Loan> getOverdueLoans()
             throws DataAccessException {
 
-        List<Loan> all = loanDAO.getAllLoans();
+        List<Loan> overdueActiveLoans = loanDAO.getAllLoans().stream()
+                .filter(loan -> loan.isOverdue()
+                        && Loan.ACTIVE.equalsIgnoreCase(loan.getStatus()))
+                .collect(Collectors.toList());
 
         // Sync OVERDUE status before returning
-        for (Loan loan : all) {
-            if (loan.isOverdue() && Loan.ACTIVE.equalsIgnoreCase(loan.getStatus())) {
-                loan.setStatus(Loan.OVERDUE);
-                if (!loanDAO.updateLoan(loan)) {
-                    throw new DataAccessException(
-                            "Could not update overdue loan: " + loan.getLoanId());
-                }
+        for (Loan loan : overdueActiveLoans) {
+            loan.setStatus(Loan.OVERDUE);
+            if (!loanDAO.updateLoan(loan)) {
+                throw new DataAccessException(
+                        "Could not update overdue loan: " + loan.getLoanId());
             }
         }
 

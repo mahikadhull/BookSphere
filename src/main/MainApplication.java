@@ -6,6 +6,7 @@ import dao.LoanDAO;
 import dao.ReservationDAO;
 import dao.StudentDAO;
 import dao.StudentRequestDAO;
+import background.OverdueFineMonitor;
 import exception.BookNotFoundException;
 import exception.BookUnavailableException;
 import exception.BorrowLimitExceededException;
@@ -56,6 +57,7 @@ public class MainApplication {
 
     private static void runApplication() throws DataAccessException {
         Scanner scanner = new Scanner(System.in);
+        OverdueFineMonitor overdueFineMonitor = null;
         try {
 
         StudentDAO studentDAO = new StudentDAO();
@@ -102,6 +104,9 @@ public class MainApplication {
                 circulationService, reservationService, acquisitionService,
                 notificationService, studentRequestService, fineService);
 
+        overdueFineMonitor = new OverdueFineMonitor(fineService);
+        overdueFineMonitor.start();
+
         System.out.println("================================");
         System.out.println("       WELCOME TO BOOKSPHERE");
         System.out.println("================================");
@@ -137,6 +142,9 @@ public class MainApplication {
             }
         }
         } finally {
+            if (overdueFineMonitor != null) {
+                overdueFineMonitor.stop();
+            }
             scanner.close();
         }
     }

@@ -1,4 +1,1 @@
-# Copy this file to database.properties and set your MySQL credentials.
-url=jdbc:mysql://localhost:3306/booksphere?createDatabaseIfNotExist=true&serverTimezone=UTC&connectTimeout=5000&socketTimeout=10000
-user=root
-password=
+

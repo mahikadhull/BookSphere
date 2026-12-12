@@ -10,6 +10,7 @@ import exception.StudentNotFoundException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import model.Book;
 import model.BookCopy;
 import model.Reservation;
@@ -170,33 +171,35 @@ public class ReservationService {
     public int expireOldReservations()
             throws DataAccessException {
 
+        List<Reservation> expiredReservations = reservationDAO.getAllReservations()
+                .stream()
+                .filter(reservation -> reservation.isExpired())
+                .collect(Collectors.toList());
         int count = 0;
 
-        for (Reservation reservation : reservationDAO.getAllReservations()) {
-            if (reservation.isExpired()) {
-                reservation.setStatus(Reservation.EXPIRED);
-                if (!reservationDAO.updateReservation(reservation)) {
-                    throw new DataAccessException(
-                            "Could not update reservation: "
-                            + reservation.getReservationId());
-                }
-                try {
-                    releaseReservedCopiesIfNoPending(reservation.getBookId());
-                    notifyReservationAvailability(reservation.getBookId());
-                } catch (DataAccessException e) {
-                    reservation.setStatus(Reservation.PENDING);
-                    try {
-                        if (!reservationDAO.updateReservation(reservation)) {
-                            throw new DataAccessException(
-                                    "Could not restore reservation data.");
-                        }
-                    } catch (DataAccessException rollbackFailure) {
-                        e.addSuppressed(rollbackFailure);
-                    }
-                    throw e;
-                }
-                count++;
+        for (Reservation reservation : expiredReservations) {
+            reservation.setStatus(Reservation.EXPIRED);
+            if (!reservationDAO.updateReservation(reservation)) {
+                throw new DataAccessException(
+                        "Could not update reservation: "
+                        + reservation.getReservationId());
             }
+            try {
+                releaseReservedCopiesIfNoPending(reservation.getBookId());
+                notifyReservationAvailability(reservation.getBookId());
+            } catch (DataAccessException e) {
+                reservation.setStatus(Reservation.PENDING);
+                try {
+                    if (!reservationDAO.updateReservation(reservation)) {
+                        throw new DataAccessException(
+                                "Could not restore reservation data.");
+                    }
+                } catch (DataAccessException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            }
+            count++;
         }
 
         return count;

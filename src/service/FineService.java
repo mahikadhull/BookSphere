@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Manages overdue fine assessment, payment, waiving, and student fine summaries.
@@ -196,34 +197,24 @@ public class FineService {
     }
 
     public List<Fine> getUnpaidFines() throws DataAccessException {
-        List<Fine> unpaid = new ArrayList<>();
-        for (Fine fine : getAllFines()) {
-            if (fine.isUnpaid()) {
-                unpaid.add(fine);
-            }
-        }
-        return unpaid;
+        return getAllFines().stream()
+                .filter(fine -> fine.isUnpaid())
+                .collect(Collectors.toList());
     }
 
     public List<Fine> getUnpaidFinesByStudent(String studentId) throws DataAccessException {
-        List<Fine> unpaid = new ArrayList<>();
-        for (Fine fine : getFinesByStudent(studentId)) {
-            if (fine.isUnpaid()) {
-                unpaid.add(fine);
-            }
-        }
-        return unpaid;
+        return getFinesByStudent(studentId).stream()
+                .filter(fine -> fine.isUnpaid())
+                .collect(Collectors.toList());
     }
 
     public double getTotalUnpaidFine(String studentId) throws DataAccessException {
         if (isBlank(studentId)) {
             return 0.0;
         }
-        double total = 0.0;
-        for (Fine fine : getUnpaidFinesByStudent(studentId)) {
-            total += fine.getAmount();
-        }
-        return total;
+        return getUnpaidFinesByStudent(studentId).stream()
+                .mapToDouble(fine -> fine.getAmount())
+                .sum();
     }
 
     /** Groups all fines by lowercase student ID. */
