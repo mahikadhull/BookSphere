@@ -1,7 +1,6 @@
 
 package model;
 
-
 public class BookReview  {
 
 
@@ -13,6 +12,10 @@ public class BookReview  {
 
     public BookReview(String reviewId, String bookId,
                       String studentName, int rating, String comment) {
+
+        if (rating < 1 || rating > 5) {
+            throw new IllegalArgumentException("Rating must be between 1 and 5.");
+        }
 
         this.reviewId = reviewId;
         this.bookId = bookId;
@@ -42,6 +45,9 @@ public class BookReview  {
     }
 
     public void setRating(int rating) {
+        if (rating < 1 || rating > 5) {
+            throw new IllegalArgumentException("Rating must be between 1 and 5.");
+        }
         this.rating = rating;
     }
 
@@ -52,9 +58,9 @@ public class BookReview  {
     @Override
     public String toString() {
         return "Review ID: " + reviewId
-                + ", Book ID: " + bookId
-                + ", Student: " + studentName
-                + ", Rating: " + rating + "/5"
-                + ", Comment: " + comment;
+                + "\nBook ID: " + bookId
+                + "\nStudent: " + studentName
+                + "\nRating: " + rating + "/5"
+                + "\nComment: " + comment;
     }
 }

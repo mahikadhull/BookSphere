@@ -2,27 +2,27 @@
 package background;
 
 import java.util.List;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import model.Fine;
 import service.FineService;
+import service.NotificationService;
 import exception.DataAccessException;
 
 public class OverdueFineMonitor {
 
     private final FineService fineService;
+    private final NotificationService notificationService;
 
     private final ScheduledExecutorService scheduler =
             Executors.newSingleThreadScheduledExecutor();
 
-    private final Set<String> reportedFineIds = new HashSet<>();
-
-    public OverdueFineMonitor(FineService fineService) {
+    public OverdueFineMonitor(FineService fineService,
+                              NotificationService notificationService) {
         this.fineService = fineService;
+        this.notificationService = notificationService;
     }
 
     // Starts the background thread
@@ -46,16 +46,8 @@ public class OverdueFineMonitor {
             List<Fine> fines = fineService.syncOverdueFines();
 
             for (Fine fine : fines) {
-
-                if (reportedFineIds.add(fine.getFineId())) {
-
-                    System.out.println("\n===== OVERDUE FINE ALERT =====");
-                    System.out.println("Fine ID: " + fine.getFineId());
-                    System.out.println("Loan ID: " + fine.getLoanId());
-                    System.out.println("Student ID: " + fine.getStudentId());
-                    System.out.println("Overdue Days: " + fine.getOverdueDays());
-                    System.out.println("Fine Amount: Rs. " + fine.getAmount());
-                    System.out.println("==============================");
+                if (fine.isUnpaid()) {
+                    notificationService.notifyFineIssued(fine);
                 }
             }
 

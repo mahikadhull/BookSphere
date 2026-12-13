@@ -1,12 +1,13 @@
 package main;
 
+import background.OverdueFineMonitor;
 import dao.AcquisitionDAO;
 import dao.BookDAO;
 import dao.LoanDAO;
 import dao.ReservationDAO;
+import dao.ReviewDAO;
 import dao.StudentDAO;
 import dao.StudentRequestDAO;
-import background.OverdueFineMonitor;
 import exception.BookNotFoundException;
 import exception.BookUnavailableException;
 import exception.BorrowLimitExceededException;
@@ -30,11 +31,14 @@ import service.AcquisitionService;
 import service.AuditService;
 import service.AuthenticationService;
 import service.BookService;
+import service.BookReviewService;
 import service.CirculationService;
 import service.FineService;
+import service.InventoryService;
 import service.NotificationService;
 import service.ReportService;
 import service.ReservationService;
+import service.RecommendationService;
 import service.StudentRequestService;
 import service.StudentService;
 import ui.AdminMenu;
@@ -64,9 +68,16 @@ public class MainApplication {
         BookDAO bookDAO = new BookDAO();
         LoanDAO loanDAO = new LoanDAO();
         ReservationDAO reservationDAO = new ReservationDAO();
+        ReviewDAO reviewDAO = new ReviewDAO();
         StudentService studentService = new StudentService(studentDAO);
         BookService bookService = new BookService(bookDAO);
         NotificationService notificationService = new NotificationService();
+        InventoryService inventoryService = new InventoryService(
+                bookDAO, loanDAO, reservationDAO, notificationService);
+        BookReviewService bookReviewService =
+                new BookReviewService(reviewDAO, bookDAO);
+        RecommendationService recommendationService =
+                new RecommendationService(bookDAO, reviewDAO, loanDAO);
         AuditService auditService = new AuditService();
         CirculationService circulationService = new CirculationService(
                 loanDAO, bookDAO, studentDAO, reservationDAO, notificationService);
@@ -102,9 +113,11 @@ public class MainApplication {
         AdminMenu adminMenu = new AdminMenu();
         StudentMenu studentMenu = new StudentMenu(scanner, bookService,
                 circulationService, reservationService, acquisitionService,
-                notificationService, studentRequestService, fineService);
+                notificationService, studentRequestService, fineService,
+                bookReviewService, recommendationService);
 
-        overdueFineMonitor = new OverdueFineMonitor(fineService);
+        overdueFineMonitor = new OverdueFineMonitor(
+                fineService, notificationService);
         overdueFineMonitor.start();
 
         System.out.println("================================");
@@ -121,13 +134,15 @@ public class MainApplication {
                     login(scanner, authenticationService, adminMenu, studentMenu,
                             studentService, bookService, acquisitionService, auditService,
                             reportService, circulationService, reservationService,
-                            fineService, studentRequestService, true);
+                            fineService, studentRequestService, inventoryService,
+                            reviewDAO, true);
                     break;
                 case 2:
                     login(scanner, authenticationService, adminMenu, studentMenu,
                             studentService, bookService, acquisitionService, auditService,
                             reportService, circulationService, reservationService,
-                            fineService, studentRequestService, false);
+                            fineService, studentRequestService, inventoryService,
+                            reviewDAO, false);
                     break;
                 case 3:
                     registerStudent(scanner, studentService);
@@ -205,6 +220,8 @@ public class MainApplication {
                               ReservationService reservationService,
                               FineService fineService,
                               StudentRequestService studentRequestService,
+                              InventoryService inventoryService,
+                              ReviewDAO reviewDAO,
                               boolean adminLogin) {
         System.out.print("Enter email: ");
         String email = scanner.nextLine().trim();
@@ -233,7 +250,7 @@ public class MainApplication {
                     switch (choice) {
                         case 1: manageBooks(scanner, bookService); break;
                         case 2: manageStudents(scanner, studentService); break;
-                        case 3: displayBooks(bookService); break;
+                        case 3: displayBooks(bookService, reviewDAO); break;
                         case 4: displayStudents(studentService); break;
                         case 5: displayReports(reportService); break;
                         case 6: manageRequests(scanner, acquisitionService,
@@ -245,6 +262,9 @@ public class MainApplication {
                                 circulationService, auditService, user.getUserId()); break;
                         case 11: manageFines(scanner, fineService, auditService, user.getUserId()); break;
                         case 12:
+                            manageInventory(scanner, inventoryService);
+                            break;
+                        case 13:
                             loggedIn = false;
                             System.out.println("Admin logged out successfully.");
                             break;
@@ -392,11 +412,76 @@ public class MainApplication {
         }
     }
 
-    private static void displayBooks(BookService bookService) throws DataAccessException {
+    private static void displayBooks(BookService bookService, ReviewDAO reviewDAO)
+            throws DataAccessException {
         List<Book> books = bookService.getAllBooks();
         System.out.println("\n========== ALL BOOKS ==========");
         if (books.isEmpty()) System.out.println("No books have been added yet.");
-        else for (Book book : books) System.out.println("\n" + book + "\n----------------------------");
+        else for (Book book : books) {
+            System.out.println("\n" + book);
+            double averageRating = reviewDAO.getAverageRating(book.getBookId());
+            if (averageRating == 0) {
+                System.out.println("Rating: No reviews on this book yet.");
+            } else {
+                System.out.printf("Average review rating: %.1f/5%n", averageRating);
+            }
+            System.out.println("----------------------------");
+        }
+    }
+
+    private static void manageInventory(Scanner scanner,
+                                       InventoryService inventoryService)
+            throws DataAccessException {
+        boolean back = false;
+        while (!back) {
+            System.out.println("\n================================");
+            System.out.println("       MANAGE INVENTORY");
+            System.out.println("================================");
+            System.out.println("1. View book copies and counts");
+            System.out.println("2. Add copies");
+            System.out.println("3. Back");
+            System.out.println("================================");
+            System.out.print("Enter your choice: ");
+            int choice = readInt(scanner);
+            try {
+                switch (choice) {
+                    case 1: {
+                        System.out.print("Book ID: ");
+                        String bookId = scanner.nextLine().trim();
+                        List<model.BookCopy> copies =
+                                inventoryService.getBookCopies(bookId);
+                        System.out.println("Total copies: " + copies.size());
+                        System.out.println("Available: "
+                                + inventoryService.getAvailableCopies(bookId));
+                        System.out.println("Issued: "
+                                + inventoryService.getIssuedCopies(bookId));
+                        for (model.BookCopy copy : copies) {
+                            System.out.println(copy);
+                        }
+                        break;
+                    }
+                    case 2: {
+                        System.out.print("Book ID: ");
+                        String bookId = scanner.nextLine().trim();
+                        System.out.print("Number of copies to add: ");
+                        int count = readInt(scanner);
+                        if (inventoryService.addCopies(bookId, count)) {
+                            System.out.println("Copies added successfully.");
+                        } else {
+                            System.out.println("Could not add copies. Check the quantity.");
+                        }
+                        break;
+                    }
+                    case 3:
+                        back = true;
+                        break;
+                    default:
+                        System.out.println("Invalid choice.");
+                }
+            } catch (BookNotFoundException e) {
+                System.out.println(e.getMessage());
+            }
+        }
     }
 
     private static void displayStudents(StudentService studentService)

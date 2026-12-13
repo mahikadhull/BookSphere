@@ -7,6 +7,7 @@ import exception.DataAccessException;
 import model.BookReview;
 
 import java.util.List;
+import java.util.UUID;
 
 public class BookReviewService {
 
@@ -15,8 +16,15 @@ public class BookReviewService {
 
     // Constructor
     public BookReviewService() {
-        reviewDAO = new ReviewDAO();
-        bookDAO = new BookDAO();
+        this(new ReviewDAO(), new BookDAO());
+    }
+
+    public BookReviewService(ReviewDAO reviewDAO, BookDAO bookDAO) {
+        if (reviewDAO == null || bookDAO == null) {
+            throw new IllegalArgumentException("Review storage cannot be null.");
+        }
+        this.reviewDAO = reviewDAO;
+        this.bookDAO = bookDAO;
     }
 
     // Add a new review
@@ -33,6 +41,14 @@ public class BookReviewService {
                     "Rating must be between 1 and 5.");
         }
 
+        if (review.getReviewId() == null || review.getReviewId().trim().isEmpty()
+                || review.getStudentName() == null
+                || review.getStudentName().trim().isEmpty()
+                || review.getComment() == null || review.getComment().trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Review ID, student name and comment are required.");
+        }
+
         if (review.getBookId() == null
                 || review.getBookId().trim().isEmpty()) {
             throw new IllegalArgumentException(
@@ -46,6 +62,18 @@ public class BookReviewService {
         }
 
         return reviewDAO.addReview(review);
+    }
+
+    public BookReview createReview(String bookId, String studentName,
+                                   int rating, String comment)
+            throws DataAccessException {
+        BookReview review = new BookReview(
+                "REV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(),
+                bookId, studentName, rating, comment);
+        if (!addReview(review)) {
+            throw new DataAccessException("Could not save the book review.");
+        }
+        return review;
     }
 
     // View all reviews

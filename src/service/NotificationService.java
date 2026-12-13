@@ -7,6 +7,7 @@ import exception.DataAccessException;
 import model.Book;
 import model.BookCopy;
 import model.AcquisitionRequest;
+import model.Fine;
 import model.Loan;
 import model.Notification;
 import model.Reservation;
@@ -83,6 +84,18 @@ public class NotificationService {
         sentReferences.add(referenceId);
         storage.saveData(EVENTS_BUCKET, new ArrayList<>(sentReferences));
         return notification;
+    }
+
+    /** Sends one private alert to the student who owes an overdue fine. */
+    public void notifyFineIssued(Fine fine) throws DataAccessException {
+        if (fine == null || !fine.isUnpaid()) {
+            return;
+        }
+        sendNotificationOnce(fine.getStudentId(), "FINE:" + fine.getFineId(),
+                "An overdue fine has been issued for loan " + fine.getLoanId()
+                + ". Fine ID: " + fine.getFineId() + ". Amount: Rs. "
+                + String.format("%.2f", fine.getAmount())
+                + ". Sign in to view or pay the fine.");
     }
 
     /** Creates a reminder when a student's active loan is due today or tomorrow. */

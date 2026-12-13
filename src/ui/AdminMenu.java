@@ -23,7 +23,8 @@ public class AdminMenu {
         System.out.println("9. Manage Circulation & Loans");
         System.out.println("10. Manage Reservations");
         System.out.println("11. Manage Fines");
-        System.out.println("12. Logout");
+        System.out.println("12. Manage Inventory");
+        System.out.println("13. Logout");
 
         System.out.println("================================");
         System.out.print("Enter your choice: ");
