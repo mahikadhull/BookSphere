@@ -3,14 +3,10 @@ package model;
 import java.time.LocalDate;
 import java.util.Objects;
 
-/**
- * Represents a monetary fine assessed for an overdue library loan.
- */
 public class Fine implements Comparable<Fine> {
 
-
     public static final String UNPAID = "UNPAID";
-    public static final String PAID   = "PAID";
+    public static final String PAID = "PAID";
     public static final String WAIVED = "WAIVED";
 
     public static final double DEFAULT_DAILY_RATE = 5.0;
@@ -29,13 +25,13 @@ public class Fine implements Comparable<Fine> {
                 long overdueDays, double dailyRate, LocalDate issuedDate) {
         if (isBlank(fineId) || isBlank(loanId) || isBlank(studentId)) {
             throw new IllegalArgumentException(
-                    "Fine ID, loan ID, and student ID are required.");
+                    "Fine ID, loan ID, and student ID cannot be empty.");
         }
         if (overdueDays < 0) {
-            throw new IllegalArgumentException("Overdue days cannot be negative.");
+            throw new IllegalArgumentException("Are you sure you entered a valid day?");
         }
         if (dailyRate < 0) {
-            throw new IllegalArgumentException("Daily rate cannot be negative.");
+            throw new IllegalArgumentException("Daily Rate cannot be negative!");
         }
         this.fineId = fineId.trim();
         this.loanId = loanId.trim();
@@ -43,107 +39,9 @@ public class Fine implements Comparable<Fine> {
         this.overdueDays = overdueDays;
         this.dailyRate = dailyRate;
         this.amount = overdueDays * dailyRate;
-        this.issuedDate = issuedDate != null ? issuedDate : LocalDate.now();
+        this.issuedDate = dateOrToday(issuedDate);
         this.paidDate = null;
         this.status = UNPAID;
-    }
-
-    public String getFineId() {
-        return fineId;
-    }
-
-    public String getLoanId() {
-        return loanId;
-    }
-
-    public String getStudentId() {
-        return studentId;
-    }
-
-    public long getOverdueDays() {
-        return overdueDays;
-    }
-
-    public double getDailyRate() {
-        return dailyRate;
-    }
-
-    public double getAmount() {
-        return amount;
-    }
-
-    public LocalDate getIssuedDate() {
-        return issuedDate;
-    }
-
-    public LocalDate getPaidDate() {
-        return paidDate;
-    }
-
-    public String getStatus() {
-        return status;
-    }
-
-    public void setFineId(String fineId) {
-        if (isBlank(fineId)) {
-            throw new IllegalArgumentException("Fine ID is required.");
-        }
-        this.fineId = fineId.trim();
-    }
-
-    public void setLoanId(String loanId) {
-        if (isBlank(loanId)) {
-            throw new IllegalArgumentException("Loan ID is required.");
-        }
-        this.loanId = loanId.trim();
-    }
-
-    public void setStudentId(String studentId) {
-        if (isBlank(studentId)) {
-            throw new IllegalArgumentException("Student ID is required.");
-        }
-        this.studentId = studentId.trim();
-    }
-
-    public void setOverdueDays(long overdueDays) {
-        if (overdueDays < 0) {
-            throw new IllegalArgumentException("Overdue days cannot be negative.");
-        }
-        this.overdueDays = overdueDays;
-        this.amount = overdueDays * this.dailyRate;
-    }
-
-    public void setDailyRate(double dailyRate) {
-        if (dailyRate < 0) {
-            throw new IllegalArgumentException("Daily rate cannot be negative.");
-        }
-        this.dailyRate = dailyRate;
-        this.amount = this.overdueDays * dailyRate;
-    }
-
-    public void setAmount(double amount) {
-        if (amount < 0) {
-            throw new IllegalArgumentException("Fine amount cannot be negative.");
-        }
-        this.amount = amount;
-    }
-
-    public void setIssuedDate(LocalDate issuedDate) {
-        this.issuedDate = issuedDate != null ? issuedDate : LocalDate.now();
-    }
-
-    public void setPaidDate(LocalDate paidDate) {
-        this.paidDate = paidDate;
-    }
-
-    public void setStatus(String status) {
-        if (!UNPAID.equalsIgnoreCase(status)
-                && !PAID.equalsIgnoreCase(status)
-                && !WAIVED.equalsIgnoreCase(status)) {
-            throw new IllegalArgumentException(
-                    "Status must be UNPAID, PAID, or WAIVED.");
-        }
-        this.status = status.toUpperCase();
     }
 
     public boolean isUnpaid() {
@@ -164,7 +62,7 @@ public class Fine implements Comparable<Fine> {
 
     public void markAsPaid(LocalDate date) {
         this.status = PAID;
-        this.paidDate = date != null ? date : LocalDate.now();
+        this.paidDate = dateOrToday(date);
     }
 
     public void waive() {
@@ -172,6 +70,7 @@ public class Fine implements Comparable<Fine> {
         this.paidDate = null;
     }
 
+    // Newest fines first. The ID breaks ties on the same date.
     @Override
     public int compareTo(Fine other) {
         if (other == null) {
@@ -201,6 +100,65 @@ public class Fine implements Comparable<Fine> {
         return Objects.hash(fineId.toLowerCase());
     }
 
+    // Getters and setters used when saving and loading records.
+    public String getFineId() { return fineId; }
+    public String getLoanId() { return loanId; }
+    public String getStudentId() { return studentId; }
+    public long getOverdueDays() { return overdueDays; }
+    public double getDailyRate() { return dailyRate; }
+    public double getAmount() { return amount; }
+    public LocalDate getIssuedDate() { return issuedDate; }
+    public LocalDate getPaidDate() { return paidDate; }
+    public String getStatus() { return status; }
+
+    public void setFineId(String fineId) {
+        this.fineId = requireId(fineId, "Fine ID is cannot be empty.");
+    }
+
+    public void setLoanId(String loanId) {
+        this.loanId = requireId(loanId, "Loan ID cannot be empty.");
+    }
+
+    public void setStudentId(String studentId) {
+        this.studentId = requireId(studentId, "Student ID cannot be empty.");
+    }
+
+    public void setOverdueDays(long overdueDays) {
+        if (overdueDays < 0) {
+            throw new IllegalArgumentException("That seems like an invalid value. Are you sure you entered it right?");
+        }
+        this.overdueDays = overdueDays;
+        this.amount = overdueDays * dailyRate;
+    }
+
+    public void setDailyRate(double dailyRate) {
+        if (dailyRate < 0) {
+            throw new IllegalArgumentException("Daily rate cannot be negative.");
+        }
+        this.dailyRate = dailyRate;
+        this.amount = overdueDays * dailyRate;
+    }
+
+    public void setAmount(double amount) {
+        if (amount < 0) {
+            throw new IllegalArgumentException("Fine amount cannot be negative.");
+        }
+        this.amount = amount;
+    }
+
+    public void setIssuedDate(LocalDate issuedDate) { this.issuedDate = dateOrToday(issuedDate); }
+    public void setPaidDate(LocalDate paidDate) { this.paidDate = paidDate; }
+
+    public void setStatus(String status) {
+        if (!UNPAID.equalsIgnoreCase(status)
+                && !PAID.equalsIgnoreCase(status)
+                && !WAIVED.equalsIgnoreCase(status)) {
+            throw new IllegalArgumentException(
+                    "Status must be UNPAID, PAID, or WAIVED.");
+        }
+        this.status = status.toUpperCase();
+    }
+
     @Override
     public String toString() {
         return "Fine ID     : " + fineId
@@ -212,6 +170,17 @@ public class Fine implements Comparable<Fine> {
              + "\nIssued Date : " + issuedDate
              + "\nPaid Date   : " + (paidDate != null ? paidDate : "N/A")
              + "\nStatus      : " + status;
+    }
+
+    private static String requireId(String id, String message) {
+        if (isBlank(id)) {
+            throw new IllegalArgumentException(message);
+        }
+        return id.trim();
+    }
+
+    private static LocalDate dateOrToday(LocalDate date) {
+        return date == null ? LocalDate.now() : date;
     }
 
     private static boolean isBlank(String value) {

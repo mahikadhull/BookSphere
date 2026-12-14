@@ -1,5 +1,10 @@
 package service;
 
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
 import dao.BookDAO;
 import dao.LoanDAO;
 import dao.ReservationDAO;
@@ -14,11 +19,6 @@ import model.BookCopy;
 import model.Loan;
 import model.Reservation;
 import model.Student;
-
-import java.time.LocalDate;
-import java.util.List;
-import java.util.UUID;
-import java.util.stream.Collectors;
 
 public class CirculationService {
 

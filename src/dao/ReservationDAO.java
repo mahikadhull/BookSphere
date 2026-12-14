@@ -8,147 +8,105 @@ import java.util.List;
 
 public class ReservationDAO {
 
-    private static final String BUCKET = "reservations";
+    private static final String TABLE = "reservations";
+    private final JdbcStorageDAO storage = new JdbcStorageDAO();
 
-    private final JdbcStorageDAO storage;
-
-    // Constructor
-    public ReservationDAO() {
-        this.storage = new JdbcStorageDAO();
-    }
-
-    // Retrieve all reservations from MySQL
-    @SuppressWarnings("unchecked")
-    public List<Reservation> getAllReservations()
-            throws DataAccessException {
-
-        if (!storage.bucketExists(BUCKET)) {
-            return new ArrayList<>();
+    // JDBC returns one object per row, in the order the records were saved.
+    public List<Reservation> getAllReservations() throws DataAccessException {
+        List<?> rows = storage.loadData(TABLE, List.class);
+        List<Reservation> reservations = new ArrayList<>();
+        for (Object row : rows) {
+            reservations.add((Reservation) row);
         }
-
-        List<?> saved = storage.loadData(BUCKET, List.class);
-
-        return new ArrayList<>((List<Reservation>) saved);
+        return reservations;
     }
 
-    // Save a new reservation
-    public boolean saveReservation(Reservation reservation)
-            throws DataAccessException {
+    // Return -1 if there is no matching ID.
+    private int findIndex(List<Reservation> reservations, String reservationId) {
+        for (int i = 0; i < reservations.size(); i++) {
+            if (reservations.get(i).getReservationId().equalsIgnoreCase(reservationId)) {
+                return i;
+            }
+        }
+        return -1;
+    }
 
-        if (reservation == null
-                || findReservationById(reservation.getReservationId()) != null) {
+    public Reservation findReservationById(String reservationId) throws DataAccessException {
+        List<Reservation> reservations = getAllReservations();
+        int index = findIndex(reservations, reservationId);
+        return index == -1 ? null : reservations.get(index);
+    }
+
+    // Each write loads the list once, changes it and saves the whole list.
+    public boolean saveReservation(Reservation reservation) throws DataAccessException {
+        if (reservation == null) {
             return false;
         }
-
         List<Reservation> reservations = getAllReservations();
+        if (findIndex(reservations, reservation.getReservationId()) != -1) {
+            return false;
+        }
         reservations.add(reservation);
-        saveReservations(reservations);
-
+        storage.saveData(TABLE, reservations);
         return true;
     }
 
-    // Find a reservation by its ID
-    public Reservation findReservationById(String reservationId)
-            throws DataAccessException {
-
-        for (Reservation reservation : getAllReservations()) {
-            if (reservation.getReservationId()
-                    .equalsIgnoreCase(reservationId)) {
-                return reservation;
-            }
+    public boolean updateReservation(Reservation reservation) throws DataAccessException {
+        if (reservation == null) {
+            return false;
         }
-
-        return null;
+        List<Reservation> reservations = getAllReservations();
+        int index = findIndex(reservations, reservation.getReservationId());
+        if (index == -1) {
+            return false;
+        }
+        reservations.set(index, reservation);
+        storage.saveData(TABLE, reservations);
+        return true;
     }
 
-    // Get all pending reservations for a specific student
     public List<Reservation> findPendingReservationsByStudent(String studentId)
             throws DataAccessException {
-
         List<Reservation> result = new ArrayList<>();
-
         for (Reservation reservation : getAllReservations()) {
             if (reservation.getStudentId().equalsIgnoreCase(studentId)
                     && reservation.isPending()) {
                 result.add(reservation);
             }
         }
-
         return result;
     }
 
-    // Get all reservations for a specific student
     public List<Reservation> findReservationsByStudent(String studentId)
             throws DataAccessException {
-
         List<Reservation> result = new ArrayList<>();
-
         for (Reservation reservation : getAllReservations()) {
             if (reservation.getStudentId().equalsIgnoreCase(studentId)) {
                 result.add(reservation);
             }
         }
-
         return result;
     }
 
-    // Get all pending reservations for a specific book
+    // Keep the waiting list in its original order so the first student has priority.
     public List<Reservation> findPendingReservationsByBook(String bookId)
             throws DataAccessException {
-
-        List<Reservation> result = new ArrayList<>();
-
+        List<Reservation> waiting = new ArrayList<>();
         for (Reservation reservation : getAllReservations()) {
-            if (reservation.getBookId().equalsIgnoreCase(bookId)
-                    && reservation.isPending()) {
-                result.add(reservation);
+            if (reservation.isPending() && reservation.getBookId().equalsIgnoreCase(bookId)) {
+                waiting.add(reservation);
             }
         }
-
-        return result;
+        return waiting;
     }
 
-    // Check whether a student already has a pending reservation for a book
     public boolean hasPendingReservation(String studentId, String bookId)
             throws DataAccessException {
-
-        for (Reservation reservation : getAllReservations()) {
-            if (reservation.getStudentId().equalsIgnoreCase(studentId)
-                    && reservation.getBookId().equalsIgnoreCase(bookId)
-                    && reservation.isPending()) {
+        for (Reservation reservation : findPendingReservationsByBook(bookId)) {
+            if (reservation.getStudentId().equalsIgnoreCase(studentId)) {
                 return true;
             }
         }
-
         return false;
-    }
-
-    // Update an existing reservation (e.g., status change)
-    public boolean updateReservation(Reservation updatedReservation)
-            throws DataAccessException {
-
-        if (updatedReservation == null) {
-            return false;
-        }
-
-        List<Reservation> reservations = getAllReservations();
-
-        for (int i = 0; i < reservations.size(); i++) {
-            if (reservations.get(i).getReservationId()
-                    .equalsIgnoreCase(updatedReservation.getReservationId())) {
-                reservations.set(i, updatedReservation);
-                saveReservations(reservations);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // Persist the reservation list to MySQL
-    private void saveReservations(List<Reservation> reservations)
-            throws DataAccessException {
-
-        storage.saveData(BUCKET, new ArrayList<>(reservations));
     }
 }

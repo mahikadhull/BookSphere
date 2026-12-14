@@ -1,55 +1,24 @@
 package service;
 
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
 import dao.JdbcStorageDAO;
 import dao.LoanDAO;
 import exception.DataAccessException;
 import model.Fine;
 import model.Loan;
 
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.stream.Collectors;
-
-/**
- * Manages overdue fine assessment, payment, waiving, and student fine summaries.
- */
 public class FineService {
 
-    private static final String BUCKET = "fines";
-
-    /** Strategy interface for calculating overdue fine amounts. */
-    public interface FineCalculationPolicy {
-        double getDailyRate();
-
-        default double calculateAmount(long overdueDays) {
-            return Math.max(0L, overdueDays) * getDailyRate();
-        }
-    }
-
-    /** Default flat daily-rate fine policy. */
-    public static class StandardFinePolicy implements FineCalculationPolicy {
-        private final double dailyRate;
-
-        public StandardFinePolicy(double dailyRate) {
-            if (dailyRate < 0) {
-                throw new IllegalArgumentException("Daily fine rate cannot be negative.");
-            }
-            this.dailyRate = dailyRate;
-        }
-
-        @Override
-        public double getDailyRate() {
-            return dailyRate;
-        }
-    }
+    private static final String TABLE = "fines";
 
     private final JdbcStorageDAO storage;
     private final LoanDAO loanDAO;
@@ -71,63 +40,10 @@ public class FineService {
         this.policy = policy;
     }
 
-    /**
-     * Assesses or updates a fine for a loan if it was returned late or is currently overdue.
-     *
-     * @return the assessed/updated Fine, or null if the loan is not overdue
-     */
-    public Fine assessFineForLoan(Loan loan) throws DataAccessException {
-        if (loan == null || loan.getDueDate() == null) {
-            return null;
-        }
-        LocalDate effectiveDate = loan.getReturnDate() != null
-                ? loan.getReturnDate()
-                : LocalDate.now();
-        if (!effectiveDate.isAfter(loan.getDueDate())) {
-            return null;
-        }
-
-        long overdueDays = ChronoUnit.DAYS.between(loan.getDueDate(), effectiveDate);
-        if (overdueDays <= 0) {
-            return null;
-        }
-
-        List<Fine> fines = loadFines();
-        Map<String, Fine> byLoan = indexByLoanId(fines);
-        Fine existing = byLoan.get(loan.getLoanId().toLowerCase());
-
-        if (existing != null) {
-            if (existing.isUnpaid()) {
-                existing.setOverdueDays(overdueDays);
-                existing.setDailyRate(policy.getDailyRate());
-                existing.setAmount(policy.calculateAmount(overdueDays));
-                saveFines(fines);
-            }
-            return existing;
-        }
-
-        String fineId = "FN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        Fine fine = new Fine(
-                fineId,
-                loan.getLoanId(),
-                loan.getStudentId(),
-                overdueDays,
-                policy.getDailyRate(),
-                LocalDate.now());
-        fine.setAmount(policy.calculateAmount(overdueDays));
-
-        fines.add(fine);
-        saveFines(fines);
-        return fine;
-    }
-
-    /**
-     * Scans all currently overdue loans and creates or updates UNPAID fines for them.
-     */
+    // The admin menu and the background monitor both start here.
     public List<Fine> syncOverdueFines() throws DataAccessException {
-        List<Loan> overdueLoans = loanDAO.findAllOverdueLoans();
         List<Fine> synced = new ArrayList<>();
-        for (Loan loan : overdueLoans) {
+        for (Loan loan : loanDAO.findAllOverdueLoans()) {
             Fine fine = assessFineForLoan(loan);
             if (fine != null) {
                 synced.add(fine);
@@ -136,32 +52,65 @@ public class FineService {
         return synced;
     }
 
-    public boolean payFine(String fineId) throws DataAccessException {
-        if (isBlank(fineId)) {
-            return false;
+    public Fine assessFineForLoan(Loan loan) throws DataAccessException {
+        if (loan == null || loan.getDueDate() == null) {
+            return null;
         }
+
+        // Stop counting overdue days on the date the student returned the book.
+        LocalDate endDate = loan.getReturnDate();
+        if (endDate == null) {
+            endDate = LocalDate.now();
+        }
+        long daysLate = ChronoUnit.DAYS.between(loan.getDueDate(), endDate);
+        if (daysLate <= 0) {
+            return null;
+        }
+
         List<Fine> fines = loadFines();
-        Map<String, Fine> byId = indexByFineId(fines);
-        Fine fine = byId.get(fineId.trim().toLowerCase());
-        if (fine == null || !fine.isUnpaid()) {
-            return false;
+        Fine fine = findByLoanId(fines, loan.getLoanId());
+        if (fine != null && (fine.isPaid() || fine.isWaived())) {
+            return fine;
         }
-        fine.markAsPaid();
+
+        if (fine == null) {
+            String id = "FN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+            fine = new Fine(id, loan.getLoanId(), loan.getStudentId(),
+                    daysLate, policy.getDailyRate(), LocalDate.now());
+            fines.add(fine);
+        } else {
+            fine.setOverdueDays(daysLate);
+            fine.setDailyRate(policy.getDailyRate());
+        }
+
+        fine.setAmount(policy.calculateAmount(daysLate));
         saveFines(fines);
-        return true;
+        return fine;
+    }
+
+    public boolean payFine(String fineId) throws DataAccessException {
+        return settleFine(fineId, Fine.PAID);
     }
 
     public boolean waiveFine(String fineId) throws DataAccessException {
+        return settleFine(fineId, Fine.WAIVED);
+    }
+
+    private boolean settleFine(String fineId, String status) throws DataAccessException {
         if (isBlank(fineId)) {
             return false;
         }
         List<Fine> fines = loadFines();
-        Map<String, Fine> byId = indexByFineId(fines);
-        Fine fine = byId.get(fineId.trim().toLowerCase());
+        Fine fine = findByFineId(fines, fineId.trim());
         if (fine == null || !fine.isUnpaid()) {
             return false;
         }
-        fine.waive();
+
+        if (Fine.PAID.equals(status)) {
+            fine.markAsPaid();
+        } else {
+            fine.waive();
+        }
         saveFines(fines);
         return true;
     }
@@ -170,14 +119,35 @@ public class FineService {
         if (isBlank(fineId)) {
             return null;
         }
-        return indexByFineId(loadFines()).get(fineId.trim().toLowerCase());
+        return findByFineId(loadFines(), fineId.trim());
     }
 
     public Fine getFineByLoanId(String loanId) throws DataAccessException {
         if (isBlank(loanId)) {
             return null;
         }
-        return indexByLoanId(loadFines()).get(loanId.trim().toLowerCase());
+        return findByLoanId(loadFines(), loanId.trim());
+    }
+
+    // Search from the end so the last stored match wins for duplicate IDs.
+    private Fine findByFineId(List<Fine> fines, String fineId) {
+        for (int i = fines.size() - 1; i >= 0; i--) {
+            Fine fine = fines.get(i);
+            if (fine.getFineId().equalsIgnoreCase(fineId)) {
+                return fine;
+            }
+        }
+        return null;
+    }
+
+    private Fine findByLoanId(List<Fine> fines, String loanId) {
+        for (int i = fines.size() - 1; i >= 0; i--) {
+            Fine fine = fines.get(i);
+            if (fine.getLoanId().equalsIgnoreCase(loanId)) {
+                return fine;
+            }
+        }
+        return null;
     }
 
     public List<Fine> getAllFines() throws DataAccessException {
@@ -190,31 +160,33 @@ public class FineService {
         if (isBlank(studentId)) {
             return new ArrayList<>();
         }
-        List<Fine> studentFines = getFinesGroupedByStudent()
-                .getOrDefault(studentId.trim().toLowerCase(), new ArrayList<>());
-        Collections.sort(studentFines);
-        return new ArrayList<>(studentFines);
+        String key = studentId.trim().toLowerCase();
+        List<Fine> fines = getFinesGroupedByStudent().getOrDefault(key, new ArrayList<>());
+        Collections.sort(fines);
+        return fines;
     }
 
     public List<Fine> getUnpaidFines() throws DataAccessException {
-        return getAllFines().stream()
-                .filter(fine -> fine.isUnpaid())
-                .collect(Collectors.toList());
+        return unpaidOnly(getAllFines());
     }
 
     public List<Fine> getUnpaidFinesByStudent(String studentId) throws DataAccessException {
-        return getFinesByStudent(studentId).stream()
-                .filter(fine -> fine.isUnpaid())
-                .collect(Collectors.toList());
+        return unpaidOnly(getFinesByStudent(studentId));
+    }
+
+    private List<Fine> unpaidOnly(List<Fine> fines) {
+        List<Fine> unpaid = new ArrayList<>();
+        for (Fine fine : fines) {
+            if (fine.isUnpaid()) {
+                unpaid.add(fine);
+            }
+        }
+        return unpaid;
     }
 
     public double getTotalUnpaidFine(String studentId) throws DataAccessException {
-        if (isBlank(studentId)) {
-            return 0.0;
-        }
-        return getUnpaidFinesByStudent(studentId).stream()
-                .mapToDouble(fine -> fine.getAmount())
-                .sum();
+        List<Fine> unpaid = getUnpaidFinesByStudent(studentId);
+        return unpaid.stream().mapToDouble(Fine::getAmount).sum();
     }
 
     /** Groups all fines by lowercase student ID. */
@@ -222,7 +194,10 @@ public class FineService {
         Map<String, List<Fine>> grouped = new LinkedHashMap<>();
         for (Fine fine : loadFines()) {
             String key = fine.getStudentId().toLowerCase();
-            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(fine);
+            if (!grouped.containsKey(key)) {
+                grouped.put(key, new ArrayList<>());
+            }
+            grouped.get(key).add(fine);
         }
         return grouped;
     }
@@ -237,7 +212,7 @@ public class FineService {
             }
         }
         List<Map.Entry<String, Double>> entries = new ArrayList<>(totals.entrySet());
-        entries.sort(Comparator.comparingDouble(Map.Entry<String, Double>::getValue).reversed());
+        entries.sort(Map.Entry.comparingByValue(Collections.reverseOrder()));
 
         Map<String, Double> sortedTotals = new LinkedHashMap<>();
         for (Map.Entry<String, Double> entry : entries) {
@@ -246,28 +221,11 @@ public class FineService {
         return sortedTotals;
     }
 
-    private Map<String, Fine> indexByFineId(List<Fine> fines) {
-        Map<String, Fine> map = new HashMap<>();
-        for (Fine fine : fines) {
-            map.put(fine.getFineId().toLowerCase(), fine);
-        }
-        return map;
-    }
-
-    private Map<String, Fine> indexByLoanId(List<Fine> fines) {
-        Map<String, Fine> map = new HashMap<>();
-        for (Fine fine : fines) {
-            map.put(fine.getLoanId().toLowerCase(), fine);
-        }
-        return map;
-    }
-
-    @SuppressWarnings("unchecked")
     private List<Fine> loadFines() throws DataAccessException {
-        if (!storage.bucketExists(BUCKET)) {
+        if (!storage.bucketExists(TABLE)) {
             return new ArrayList<>();
         }
-        List<?> saved = storage.loadData(BUCKET, List.class);
+        List<?> saved = storage.loadData(TABLE, List.class);
         List<Fine> fines = new ArrayList<>();
         for (Object item : saved) {
             if (!(item instanceof Fine)) {
@@ -279,10 +237,35 @@ public class FineService {
     }
 
     private void saveFines(List<Fine> fines) throws DataAccessException {
-        storage.saveData(BUCKET, new ArrayList<>(fines));
+        storage.saveData(TABLE, fines);
     }
 
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
+    }
+
+    // The policy sets the price. The service decides which days to charge.
+    public interface FineCalculationPolicy {
+        double getDailyRate();
+
+        default double calculateAmount(long overdueDays) {
+            return Math.max(0L, overdueDays) * getDailyRate();
+        }
+    }
+
+    public static class StandardFinePolicy implements FineCalculationPolicy {
+        private final double dailyRate;
+
+        public StandardFinePolicy(double dailyRate) {
+            if (dailyRate < 0) {
+                throw new IllegalArgumentException("Daily fine rate cannot be negative.");
+            }
+            this.dailyRate = dailyRate;
+        }
+
+        @Override
+        public double getDailyRate() {
+            return dailyRate;
+        }
     }
 }
